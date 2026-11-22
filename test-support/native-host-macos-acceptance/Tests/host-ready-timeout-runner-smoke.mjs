@@ -189,6 +189,7 @@ ${locked}
 [[ -z "\${VAADIN_DESKTOP_TEST_READY_TIMEOUT_DIR:-}" && -z "\${VAADIN_DESKTOP_TEST_READY_TIMEOUT_MODE:-}" ]]
 [[ -z "\${VAADIN_DESKTOP_TEST_RECOVERY_TERMINATION_DIR:-}" && -z "\${VAADIN_DESKTOP_TEST_HOST_SHUTDOWN_DIR:-}" ]]
 [[ -z "\${VAADIN_DESKTOP_ACCEPTANCE_CAPABILITY_MANIFEST:-}" && -z "\${VAADIN_DESKTOP_ACCEPTANCE_OMIT_CAPABILITY_MANIFEST:-}" ]]
+echo "macOS app: ${app}"
 exit "$SMOKE_PACKAGE_STATUS"
 `);
   executable(join(app, 'Contents/MacOS/VaadinDesktopHost'), `#!/usr/bin/env node

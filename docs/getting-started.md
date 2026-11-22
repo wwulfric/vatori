@@ -123,7 +123,8 @@ behavior. Pure Flow launchers reject this transport.
 bash bin/vaadin-desktop package examples/counter-app
 ```
 
-Output is `.build/native-hosts/macos/VaadinDesktopHost.app`. It contains
+On macOS the CLI prints the path to a fresh `VaadinDesktopHost.app` under
+`.build/native-hosts/macos` for each invocation. The bundle contains
 `Sidecar/application.jar`, `FlowWebApp`, the capability manifest and
 `VatoriHost.json`; it does not depend on the source repository after staging.
 Embedded JREs, installer signing and notarization are not complete.

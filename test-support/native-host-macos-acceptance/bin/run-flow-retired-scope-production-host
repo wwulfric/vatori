@@ -13,8 +13,6 @@ if [[ "${VATORI_NATIVE_HOST_MACOS_ACCEPTANCE_PACKAGE_LOCK_HELD:-}" != "1" ]]; th
 fi
 
 FIXTURE_SOURCE="$ACCEPTANCE_ROOT/Fixtures/RetiredScopeProductionHostSidecar.java"
-PACKAGED_APP="$ROOT/.build/native-hosts/macos/VaadinDesktopHost.app"
-PACKAGED_RESOURCES="$PACKAGED_APP/Contents/Resources"
 ARTIFACT_ROOT="$ROOT/.build/native-hosts/macos"
 TRACE="$ARTIFACT_ROOT/flow-retired-scope-production-host.out.log"
 ERROR_LOG="$ARTIFACT_ROOT/flow-retired-scope-production-host.err.log"
@@ -145,7 +143,10 @@ mkdir -p "$ARTIFACT_ROOT" "$FIXTURE_CLASSES"
 
 VAADIN_DESKTOP_MAVEN_OFFLINE="${VAADIN_DESKTOP_MAVEN_OFFLINE:-1}" \
   bash "$ROOT/bin/vaadin-desktop" package \
-  test-apps/flow-over-ipc-framework-app
+  test-apps/flow-over-ipc-framework-app | tee "$WORK/package.log"
+PACKAGED_APP=$(sed -n 's/^macOS app: //p' "$WORK/package.log")
+[[ -d "$PACKAGED_APP" ]]
+PACKAGED_RESOURCES="$PACKAGED_APP/Contents/Resources"
 
 if [[ ! -f "$PACKAGED_RESOURCES/FlowWebApp/index.html" ]]; then
   echo "Packaged standard Vaadin production bundle is missing." >&2
@@ -178,9 +179,9 @@ VAADIN_DESKTOP_FLOW_IPC_SIDECAR_RECOVERY_STABLE_RUN_SECONDS=5 \
   bash "$ROOT/bin/vaadin-desktop-build-macos-host" \
   "$SHADOW_ROOT" flow-ipc "$FIXTURE_JAR" "$WEBAPP_ROOT" \
   "$CAPABILITY_MANIFEST" "" "" \
-  "$SHADOW_ROOT/assets/brand/vatori-icon.icns" "" "" manifest-enforced
+  "$SHADOW_ROOT/assets/brand/vatori-icon.icns" "" "" manifest-enforced "$SHADOW_ROOT"
 
-HOST_APP="$SHADOW_ROOT/.build/native-hosts/macos/VaadinDesktopHost.app"
+HOST_APP="$SHADOW_ROOT/VaadinDesktopHost.app"
 HOST_EXE="$HOST_APP/Contents/MacOS/VaadinDesktopHost"
 HOST_CONFIG="$HOST_APP/Contents/Resources/VatoriHost.json"
 if [[ ! -x "$HOST_EXE" ]]; then

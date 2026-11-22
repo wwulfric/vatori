@@ -8,12 +8,15 @@ if [[ "${VATORI_NATIVE_HOST_MACOS_ACCEPTANCE_PACKAGE_LOCK_HELD:-}" != "1" ]]; th
     bash "$0" "$@"
 fi
 HOST_BUILD="$ROOT/.build/native-hosts/macos"
-HOST_APP="$HOST_BUILD/VaadinDesktopHost.app"
-HOST_EXE="$HOST_APP/Contents/MacOS/VaadinDesktopHost"
-SIDECAR_JAR="$HOST_APP/Contents/Resources/Sidecar/application.jar"
 TRACE="$HOST_BUILD/host-startup-failure.out.log"
 ERROR_LOG="$HOST_BUILD/host-startup-failure.err.log"
-BACKUP="$HOST_BUILD/host-startup-failure-sidecar.jar"
+HOST_APP=$(VAADIN_DESKTOP_MAVEN_OFFLINE="${VAADIN_DESKTOP_MAVEN_OFFLINE:-1}" \
+  bash "$ROOT/bin/vaadin-desktop" package test-apps/flow-over-ipc-framework-app \
+  | tee /dev/stderr | sed -n 's/^macOS app: //p')
+[[ -d "$HOST_APP" ]]
+HOST_EXE="$HOST_APP/Contents/MacOS/VaadinDesktopHost"
+SIDECAR_JAR="$HOST_APP/Contents/Resources/Sidecar/application.jar"
+BACKUP="$HOST_APP/Contents/Resources/Sidecar/application.jar.saved"
 
 cleanup() {
   if [[ -f "$BACKUP" ]]; then
@@ -21,10 +24,6 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-
-VAADIN_DESKTOP_MAVEN_OFFLINE="${VAADIN_DESKTOP_MAVEN_OFFLINE:-1}" \
-  bash "$ROOT/bin/vaadin-desktop" package \
-  test-apps/flow-over-ipc-framework-app
 
 mv "$SIDECAR_JAR" "$BACKUP"
 printf 'not a runnable jar\n' > "$SIDECAR_JAR"

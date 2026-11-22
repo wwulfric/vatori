@@ -36,7 +36,7 @@ application icon, optional application-owned resources and bundle-relative
 launch manifest. `src/main/desktop/macos/AppIcon.icns` overrides the vatori
 fallback icon; common and macOS resource layers are staged under
 `Contents/Resources/Application`. Swift never reads Maven, a source module or a
-repository path. Output is `.build/native-hosts/macos/VaadinDesktopHost.app`.
+repository path. Each build prints its own app path under `.build/native-hosts/macos`.
 Repository-only automation lives in `test-support/native-host-macos-acceptance`
 and is compiled only for an explicit acceptance build.
 

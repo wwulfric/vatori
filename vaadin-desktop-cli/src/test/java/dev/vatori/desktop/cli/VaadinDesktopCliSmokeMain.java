@@ -36,7 +36,10 @@ public final class VaadinDesktopCliSmokeMain {
             expectJarSelectionFailure(target, "multiple runnable JARs");
             verifyVitePomWithoutConfiguredPlugin(target);
             verifyCapabilityManifestFallbackModes();
-            verifyCapabilityManifestBuilder(target);
+            verifyIsolatedMacosBuilds(target);
+            if (System.getProperty("os.name").startsWith("Mac")) {
+                verifyCapabilityManifestBuilder(target);
+            }
             verifyApplicationBundleInputs(target);
             verifyReactorDevelopmentInputs(target);
             verifySidecarStaging(target);
@@ -113,6 +116,31 @@ public final class VaadinDesktopCliSmokeMain {
         }
     }
 
+    private static void verifyIsolatedMacosBuilds(Path directory) throws Exception {
+        Path root = Files.createDirectory(directory.resolve("parallel-builds"));
+        Path sidecar = root.resolve("sidecar.jar");
+        Path builder = root.resolve("builder");
+        Files.writeString(builder, """
+                set -eu
+                app="${12}/VaadinDesktopHost.app"
+                mkdir -p "$app/Contents/MacOS"
+                cp "$3" "$app/Contents/MacOS/VaadinDesktopHost"
+                chmod +x "$app/Contents/MacOS/VaadinDesktopHost"
+                """);
+        var inputs = ApplicationBundleInputs.discover(root);
+        var environment = Map.of("VAADIN_DESKTOP_MACOS_HOST_BUILDER", builder.toString());
+        Files.writeString(sidecar, "first application");
+        Path first = VaadinDesktopCli.buildMacosHost(root, "compatibility-http",
+                sidecar, null, null, "allow-all-dev", null, inputs, environment);
+        Files.writeString(sidecar, "second application");
+        Path second = VaadinDesktopCli.buildMacosHost(root, "flow-ipc",
+                sidecar, root, null, "manifest-enforced", null, inputs, environment);
+        if (first.equals(second) || !Files.readString(first.resolve("Contents/MacOS/VaadinDesktopHost"))
+                .equals("first application")) {
+            throw new IllegalStateException("Second build overwrote a live macOS bundle");
+        }
+    }
+
     private static void verifyCapabilityManifestBuilder(Path directory)
             throws Exception {
         Path repository = Path.of(System.getProperty(
@@ -142,18 +170,20 @@ public final class VaadinDesktopCliSmokeMain {
         Files.writeString(applicationJar, "sidecar");
         Files.writeString(webApp.resolve("index.html"), "<!doctype html>\n");
 
-        runBuilder(builder, root, applicationJar, webApp, "", null, true);
-        Path stagedManifest = root.resolve(
-                ".build/native-hosts/macos/VaadinDesktopHost.app/Contents/Resources/desktop-capabilities.json");
+        Path stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp, "", null, true));
         assertManifest(stagedManifest,
                 "{\"schemaVersion\":1,\"permissionMode\":\"manifest-enforced\",\"windows\":[]}\n",
                 "secure builder default");
 
-        runBuilder(builder, root, applicationJar, webApp, "",
-                "allow-all-dev", true);
+        Path firstManifest = stagedManifest;
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp, "",
+                "allow-all-dev", true));
         assertManifest(stagedManifest,
                 "{\"schemaVersion\":1,\"permissionMode\":\"allow-all-dev\",\"windows\":[]}\n",
                 "explicit development fallback");
+        if (firstManifest.equals(stagedManifest) || !Files.readString(firstManifest).contains("manifest-enforced")) {
+            throw new IllegalStateException("Second bundle build replaced the first application");
+        }
 
         Path explicitManifest = root.resolve("explicit-capabilities.json");
         String enforced = """
@@ -164,8 +194,8 @@ public final class VaadinDesktopCliSmokeMain {
                 }
                 """;
         Files.writeString(explicitManifest, enforced);
-        runBuilder(builder, root, applicationJar, webApp,
-                explicitManifest.toString(), "manifest-enforced", true);
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp,
+                explicitManifest.toString(), "manifest-enforced", true));
         assertCanonicalProductManifest(stagedManifest,
                 "explicit enforced manifest", true);
 
@@ -177,8 +207,8 @@ public final class VaadinDesktopCliSmokeMain {
                 }
                 """;
         Files.writeString(explicitManifest, allowAllDevelopment);
-        runBuilder(builder, root, applicationJar, webApp,
-                explicitManifest.toString(), "allow-all-dev", true);
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp,
+                explicitManifest.toString(), "allow-all-dev", true));
         assertManifest(stagedManifest, allowAllDevelopment,
                 "explicit allow-all development manifest copy");
 
@@ -190,8 +220,8 @@ public final class VaadinDesktopCliSmokeMain {
                 }
                 """;
         Files.writeString(explicitManifest, traceOnlyDevelopment);
-        runBuilder(builder, root, applicationJar, webApp,
-                explicitManifest.toString(), "allow-all-dev", true);
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp,
+                explicitManifest.toString(), "allow-all-dev", true));
         assertManifest(stagedManifest, traceOnlyDevelopment,
                 "explicit trace-only development manifest copy");
 
@@ -204,8 +234,8 @@ public final class VaadinDesktopCliSmokeMain {
                 }
                 """;
         Files.writeString(explicitManifest, duplicatePermissionMode);
-        runBuilder(builder, root, applicationJar, webApp,
-                explicitManifest.toString(), "manifest-enforced", true);
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp,
+                explicitManifest.toString(), "manifest-enforced", true));
         assertCanonicalProductManifest(stagedManifest,
                 "duplicate-key product manifest", false);
         String productBaseline = Files.readString(stagedManifest);
@@ -327,6 +357,14 @@ public final class VaadinDesktopCliSmokeMain {
             offset += needle.length();
         }
         return count;
+    }
+
+    private static Path builtManifest(ProcessResult result) {
+        return result.output().lines()
+                .filter(line -> line.startsWith("Built macOS host: "))
+                .map(line -> Path.of(line.substring("Built macOS host: ".length()))
+                        .resolve("Contents/Resources/desktop-capabilities.json"))
+                .findFirst().orElseThrow();
     }
 
     private static ProcessResult runBuilder(Path builder, Path root,

@@ -545,7 +545,7 @@ public final class VaadinDesktopCli {
         return webApp;
     }
 
-    private static Path buildMacosHost(Path root, String transport, Path runnableJar,
+    static Path buildMacosHost(Path root, String transport, Path runnableJar,
             Path webApp, Path capabilityManifest,
             String capabilityManifestFallbackMode,
             DevelopmentWebApp developmentWebApp,
@@ -564,8 +564,16 @@ public final class VaadinDesktopCli {
                 developmentWebApp == null ? "" : developmentWebApp.entryPath()));
         command.addAll(bundleInputs.macosBuilderArguments());
         command.add(capabilityManifestFallbackMode);
+        Path stagingDirectory;
+        try {
+            Path parent = Files.createDirectories(root.resolve(".build/native-hosts/macos"));
+            stagingDirectory = Files.createTempDirectory(parent, "bundle.");
+        } catch (IOException error) {
+            throw new CliException(1, "Cannot allocate macOS bundle directory: " + error.getMessage());
+        }
+        command.add(stagingDirectory.toString());
         runProcess(root, command, environment, true);
-        Path app = root.resolve(".build/native-hosts/macos/VaadinDesktopHost.app");
+        Path app = stagingDirectory.resolve("VaadinDesktopHost.app");
         if (!Files.isExecutable(app.resolve("Contents/MacOS/VaadinDesktopHost"))) {
             throw new CliException(1, "macOS host build did not produce an executable app: " + app);
         }

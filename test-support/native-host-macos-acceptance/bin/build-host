@@ -8,7 +8,11 @@ ACCEPTANCE_ROOT="$ROOT/test-support/native-host-macos-acceptance"
 PRODUCTION_SOURCE_ROOT="$ROOT/native-hosts/macos/Sources/VaadinDesktopHost"
 PRODUCTION_FACTORY="ProductionHostRuntimeObserverFactory.swift"
 PRODUCTION_FACTORY_PATH="$PRODUCTION_SOURCE_ROOT/$PRODUCTION_FACTORY"
-HOST_APP="$ROOT/.build/native-hosts/macos/VaadinDesktopHost.app"
+BUILD_ROOT="$ROOT/.build/native-hosts/macos"
+mkdir -p "$BUILD_ROOT"
+STAGING_DIRECTORY=$(mktemp -d "$BUILD_ROOT/acceptance.XXXXXX")
+trap 'rm -rf -- "$STAGING_DIRECTORY"' EXIT
+HOST_APP="$STAGING_DIRECTORY/VaadinDesktopHost.app"
 HOST_EXE="$HOST_APP/Contents/MacOS/VaadinDesktopHost"
 MODULE_CACHE="$ROOT/.build/clang-module-cache"
 
@@ -47,7 +51,7 @@ CAPABILITY_MANIFEST_FALLBACK_MODE="${VAADIN_DESKTOP_ACCEPTANCE_CAPABILITY_MANIFE
 bash "$ROOT/bin/vaadin-desktop-build-macos-host" \
   "$ROOT" "$TRANSPORT" "${RUNNABLE_JARS[0]}" "$WEBAPP_ROOT" \
   "$CAPABILITY_MANIFEST" "" "" "" "" "" \
-  "$CAPABILITY_MANIFEST_FALLBACK_MODE"
+  "$CAPABILITY_MANIFEST_FALLBACK_MODE" "$STAGING_DIRECTORY"
 
 if [[ ! -d "$ACCEPTANCE_ROOT/Sources/VaadinDesktopHostAcceptanceSupport" ]]; then
   echo "macOS host acceptance sources are missing: $ACCEPTANCE_ROOT" >&2
@@ -77,4 +81,7 @@ if command -v codesign >/dev/null 2>&1; then
   codesign --force --sign - "$HOST_APP" >/dev/null 2>&1 || true
 fi
 
-echo "Built explicit macOS acceptance host: $HOST_APP"
+# The acceptance runners hold their shared package lock while consuming this path.
+rm -rf -- "$BUILD_ROOT/VaadinDesktopHost.app"
+mv "$HOST_APP" "$BUILD_ROOT/VaadinDesktopHost.app"
+echo "Built explicit macOS acceptance host: $BUILD_ROOT/VaadinDesktopHost.app"

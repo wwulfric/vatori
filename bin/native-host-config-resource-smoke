@@ -8,6 +8,7 @@ CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" /usr/bin/swiftc \
   "$ROOT/native-hosts/macos/Sources/VaadinDesktopHost/SidecarProtocol.swift" \
   "$ROOT/native-hosts/macos/Sources/VaadinDesktopHost/CapabilityManifest.swift" \
   "$ROOT/native-hosts/macos/Sources/VaadinDesktopHost/HostConfig.swift" \
+  "$ROOT/native-hosts/macos/Sources/VaadinDesktopHost/FlowIpcWebAppSchemeHandler.swift" \
   "$ROOT/native-hosts/macos/Sources/VaadinDesktopHost/JavaSidecarLaunchPlan.swift" \
   "$ROOT/test-support/native-host-macos-acceptance/Tests/native-host-config-resource-smoke.swift" \
   -o "$BUILD_DIR/smoke"

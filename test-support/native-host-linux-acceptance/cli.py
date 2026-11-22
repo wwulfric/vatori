@@ -138,6 +138,9 @@ with tempfile.TemporaryDirectory() as temporary:
     shutil.copy2(root / app / "desktop-capabilities.json", directory / app)
     for path in ["bin", "native-hosts/linux", "native-hosts/macos/Resources"]:
         shutil.copytree(root / path, directory / path)
+    brand = directory / "assets/brand"
+    brand.mkdir(parents=True)
+    shutil.copy2(root / "assets/brand/vatori-icon-256.png", brand)
     cli = ["bash", "bin/vaadin-desktop"]
     staged = directory / ".build/native-hosts/linux"
     log = directory / "cli.log"
@@ -149,6 +152,8 @@ with tempfile.TemporaryDirectory() as temporary:
     bundle, = staged.glob("package.*")
     relocated = directory / "relocated bundle % $ 中文"
     bundle.rename(relocated)
+    subprocess.run([sys.executable, Path(__file__).with_name("desktop_entry.py"), relocated],
+                   env=dict(environment, XDG_DATA_HOME=str(directory / "desktop data")), check=True, timeout=75)
     counter(relocated, directory)
     print("PASS public Linux package and interaction after relocation", flush=True)
 

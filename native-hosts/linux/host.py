@@ -78,6 +78,13 @@ def owner_closed(command):
 class Host:
     def __init__(self):
         config = json.loads(resource(ROOT, "VatoriHost.json").read_text())
+        desktop_id = config.get("desktopId")
+        if desktop_id is not None:
+            if not isinstance(desktop_id, str) or not Gio.Application.id_is_valid(desktop_id):
+                raise ValueError("Invalid desktop application ID")
+            GLib.set_prgname(desktop_id)
+            Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(ROOT / "icons"))
+            Gtk.Window.set_default_icon_name(desktop_id)
         self.transport = config["transport"]
         if type(config["version"]) is not int or config["version"] != 1 or self.transport not in ("flow-ipc", "compatibility-http"):
             raise ValueError("Unsupported launch manifest")

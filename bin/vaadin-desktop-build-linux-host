@@ -61,3 +61,8 @@ cd "$(dirname "$0")"
 exec uv run --no-project --python /usr/bin/python3 python host.py
 SH
 chmod +x "$app/launch"
+if [[ $mode == package ]]; then
+    uv run --no-project --python /usr/bin/python3 python "$root/bin/vaadin-desktop-linux-desktop-entry" \
+        "$app" "$3" "$root/assets/brand/vatori-icon-256.png"
+    install -m 755 "$root/bin/vaadin-desktop-linux-install-entry" "$app/install-desktop-entry"
+fi

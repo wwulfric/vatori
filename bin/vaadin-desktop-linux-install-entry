@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bundle=$(cd -- "$(dirname -- "$0")" && pwd -P)
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}
+[[ $data == /* ]] || data="$HOME/.local/share"
+entries=("$bundle"/*.desktop)
+[[ ${#entries[@]} == 1 && -f ${entries[0]} ]]
+id=$(basename -- "${entries[0]}" .desktop)
+icon="$data/icons/hicolor/256x256/apps"
+mkdir -p -- "$icon" "$data/applications"
+for destination in "$icon/$id.png" "$data/applications/$id.desktop"; do
+    if [[ -e $destination && ! -L $destination ]]; then
+        echo "Existing desktop file at $destination" >&2
+        exit 1
+    fi
+done
+ln -sfnT -- "$bundle/icons/$id.png" "$icon/$id.png"
+ln -sfnT -- "${entries[0]}" "$data/applications/$id.desktop"
+echo "Installed $data/applications/$id.desktop"

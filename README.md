@@ -22,7 +22,7 @@ Requirements:
 
 - JDK 21+
 - Maven 3.9+
-- macOS with the Swift toolchain
+- macOS with the Swift toolchain, or Linux with GTK 4, WebKitGTK 6.0, system PyGObject and uv
 
 ```bash
 bash bin/vaadin-desktop dev examples/counter-app
@@ -106,6 +106,7 @@ The stable mental model and code placement rules live in
 - `vaadin-desktop-flow`: pure Vaadin sidecar runtime and transport adapter.
 - `vaadin-desktop-spring-boot`: optional Spring DI and compatibility HTTP adapter.
 - `native-hosts/macos`: production AppKit/WKWebView host.
+- `native-hosts/linux`: GTK 4/WebKitGTK host.
 - `examples`: readable developer applications.
 - `test-apps`: deterministic validation applications.
 - `test-support`: repository-only acceptance automation and inspectors.

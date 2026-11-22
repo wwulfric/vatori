@@ -1,7 +1,51 @@
 # Native Host
 
-`native-hosts/macos` is the current platform host. It uses AppKit and WKWebView
+`native-hosts/macos` is the macOS platform host. It uses AppKit and WKWebView
 and is selected by the Java CLI/build path, never by application runtime code.
+
+## Linux GTK host
+
+On Linux, `bash bin/vaadin-desktop dev examples/counter-app` builds the same
+production frontend and Java sidecar, stages a directory under
+`.build/native-hosts/linux`, and opens the GTK 4 window declared by the application. This path needs
+GTK 4.10 or newer for file dialogs, WebKitGTK API 6.0, the GTK and WebKit GObject introspection data, PyGObject
+available to the system Python at `/usr/bin/python3`, and `uv`. The Linux host
+uses the packaged request and push bridge scripts and the version 1 sidecar
+protocol. Each Flow window has a scoped WebView, native command executor and file grants.
+Links to the bundle’s virtual origin open the corresponding packaged route
+with a document navigation. The host implements sidecar recovery, replacement,
+GTK file dialogs, file transfers, clipboard and native editing. Notifications
+use the desktop session's freedesktop notification service.
+
+After Java is ready, the Linux Flow IPC host allows 30 seconds for the main
+WebView to commit and finish its first document navigation. A replacement main
+WebView gets its own deadline. On timeout the host reports
+`flowIpcInitialNavigationTimeout`, closes its windows, shuts down the sidecar
+and exits with failure. Navigation completion measures document loading.
+The counter interaction smoke separately checks that the Flow UI is usable.
+
+The Linux host writes one `HOST_PROTOCOL ` JSON record per lifecycle event to
+stdout. The fields are `direction`, `type`, `at` (Unix milliseconds) and
+`payload`. Match `sidecar.started` to `sidecar.exit` by generation and PID.
+Window events carry their scope. Resource-drain and shutdown events report
+whether cleanup finished, including after a navigation timeout. Linux keeps
+these records compact in both trace detail modes. Command arguments, file
+paths, grant tokens and opaque request/response contents are omitted.
+
+An attached Flow view can register a window-level native file drop handler
+with `DesktopFileDrop.listen`. GTK receives the drop and the handler receives
+window-owned read grants. See [Desktop file import](getting-started.md#desktop-file-import).
+
+For standard Vaadin Upload, use the component's file chooser. Current
+WebKitGTK delivers the trusted drag event with an empty `DataTransfer.files`
+list. The Linux acceptance driver reports this separately and offers a
+`--require-file-drop` check. [WebKit file drag implementation](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/DataTransfer.cpp)
+
+`dev-vite` uses the CLI-managed Vite server. `dev-compat` loads the Spring
+sidecar's loopback URL. `package` stages a relocatable directory with a
+`launch` executable and a manifest-enforced capability policy. The target
+machine supplies Java, GTK, WebKitGTK, Python and uv. See
+`docs/acceptance-tools.md` for the executable platform checks.
 
 ## Bundle Contract
 
@@ -495,6 +539,6 @@ screenshots under `.build/native-hosts/macos` are generated artifacts.
 
 ## Limits
 
-The current host is macOS-only and uses ad-hoc signing for development. Embedded
-JREs, installers, notarization, updates and Windows/Linux hosts remain future
+The macOS host uses ad-hoc signing for development. Embedded
+JREs, installers, notarization, updates and a Windows host remain future
 work.

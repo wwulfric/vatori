@@ -21,25 +21,25 @@ client、UI renderer 或按组件解释 UIDL 的 host runtime。
 
 ```text
 bin/vaadin-desktop -> vaadin-desktop-cli
-  -> staged native-hosts/macos app
-  -> AppKit + WKWebView
+  -> staged platform native host
+  -> AppKit + WKWebView / GTK 4 + WebKitGTK
   -> Java sidecar
   -> vaadin-desktop-flow
 ```
 
 平台和构建产物选择 native host。Java 应用不能选择 host，也不能包含浏览器、headless
-或 compatibility fallback。当前只有 macOS 实现；不要为了表达未来方向创建空的
-Windows/Linux 模块。
+或 compatibility fallback。macOS 使用 AppKit/WKWebView，Linux 使用 GTK 4/WebKitGTK。
+不要为了表达未来方向创建空的平台模块。
 
 ## Runtime 边界
 
 `dev` 是默认主线：Java CLI 构建 runnable sidecar JAR 和标准 Vaadin production
-bundle，再将二者及 launch manifest 暂存进 macOS app。Host 只从 bundle 读取相对
+bundle，再将二者及 launch manifest 暂存进平台 bundle。Host 只从 bundle 读取相对
 路径，通过 document-start opaque request/push bridge 与纯 Flow Java sidecar 交换
 `VFIPC ` + 数字 `version: 1` envelope。Host 和 bridge 不解析 bootstrap 或 UIDL。
 
 `dev-compat` 只适用于引入 `vaadin-desktop-spring-boot` adapter 的应用。它使用同一个
-macOS host，但 WKWebView 加载 Spring sidecar 发布的随机 `127.0.0.1` URL。Servlet、
+平台 host，系统 WebView 加载 Spring sidecar 发布的随机 `127.0.0.1` URL。Servlet、
 HTTP 和 WebSocket 仍属于 compatibility UI transport；native command/result、窗口
 生命周期和 shutdown 继续使用统一 sidecar channel。
 

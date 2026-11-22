@@ -7,15 +7,14 @@
 
 ```text
 bin/vaadin-desktop -> vaadin-desktop-cli
-  -> staged native-hosts/macos app
-  -> AppKit + WKWebView
+  -> staged platform native host
+  -> AppKit + WKWebView / GTK 4 + WebKitGTK
   -> Java sidecar
   -> vaadin-desktop-flow
 ```
 
 平台和构建产物决定 native host。Java 应用不选择 host，也不包含 host fallback。
-当前只有 macOS 实现；未来平台实现放在 `native-hosts/<platform>`，并遵守同一个
-sidecar contract。
+macOS 使用 AppKit 和 WKWebView，Linux 使用 GTK 4 和 WebKitGTK 6.0。两者遵守同一个 sidecar contract。
 
 两种 UI transport 复用同一条 native capability 与生命周期通道：
 
@@ -27,7 +26,7 @@ flow-ipc
 
 compatibility-http
   loopback Vaadin URL
-    -> WKWebView
+    -> platform WebView
 
 both
   Java Desktop API <-> sidecar command/capabilityResult <-> native host
@@ -43,6 +42,7 @@ both
 | `vaadin-desktop-spring-boot` | 可选 Spring DI、route scanning、Vaadin scopes 和 compatibility HTTP | 纯 Flow runtime、平台实现 |
 | `vaadin-desktop-cli` | Maven/frontend build、唯一 runnable JAR 发现、platform staging 和命令入口 | 应用 runtime、平台 capability 实现 |
 | `native-hosts/macos` | AppKit/WKWebView host、Java sidecar 生命周期、标准 bundle 装载、macOS capability 执行 | acceptance flags、DOM 断言、故障注入 |
+| `native-hosts/linux` | GTK 4/WebKitGTK 窗口、平台能力、Java sidecar 生命周期和恢复 | 验收脚本、DOM 断言、故障注入 |
 
 Java 依赖方向固定为：
 
@@ -74,6 +74,7 @@ core <- ipc <- flow <- spring-boot adapter
 | 目录 | 用途 |
 | --- | --- |
 | `test-support/native-host-macos-acceptance` | 显式 acceptance build 使用的 WKWebView 自动化、截图、多窗口和 sidecar recovery 驱动 |
+| `test-support/native-host-linux-acceptance` | Linux dev host 的 WebKitGTK 真窗与启动失败回归 |
 | `test-support/vaadin-desktop-trace-inspector` | 读取 `HOST_PROTOCOL` trace 的独立验收工具 |
 
 默认 macOS host build 只编译 production sources。只有显式 acceptance build 才加入

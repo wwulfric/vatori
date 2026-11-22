@@ -154,6 +154,19 @@
       contentLength = new TextEncoder().encode(body).byteLength;
     } else if (body instanceof Blob) {
       contentLength = body.size;
+    } else if (body instanceof FormData) {
+      // A GTK file chooser can return a disk-backed File that Response cannot
+      // encode directly. A Blob slice retains browser-mediated access without
+      // reading the file into JS memory. Response still owns all wire framing.
+      const fields = new FormData();
+      for (const [name, value] of body) {
+        if (typeof value === 'string') {
+          fields.append(name, value);
+        } else {
+          fields.append(name, value.slice(0, value.size, value.type), value.name);
+        }
+      }
+      body = fields;
     }
     const encoded = new NativeResponse(body);
     const contentType = encoded.headers.get('content-type');
@@ -507,6 +520,7 @@
       if (request.requestCancelled) {
         return;
       }
+      request.requestCancelled = true;
       pending.delete(requestId);
       postEnvelope('opaqueHttpStreamCancel', requestId, { reason: 'request-body-error' });
       request.fail(error);

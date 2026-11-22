@@ -270,6 +270,8 @@ async function respond(exchange, status, body, headers = {}, chunkSize = 32 * 10
 const form = new FormData();
 form.append('title', 'Quarterly report');
 form.append('attachment', new Blob(['hello upload'], { type: 'text/plain' }), 'report.txt');
+form.append('title', 'Second title');
+form.append('attachment', new Blob([], { type: 'application/octet-stream' }), 'empty.bin');
 const xhr = new context.XMLHttpRequest();
 const xhrLoaded = new Promise((resolveLoaded, rejectLoaded) => {
   xhr.onload = resolveLoaded;
@@ -285,6 +287,14 @@ const multipartBody = formExchange.body.toString('utf8');
 assert.match(multipartBody, /name="title"/);
 assert.match(multipartBody, /filename="report.txt"/);
 assert.match(multipartBody, /hello upload/);
+const decodedFields = await new Response(formExchange.body, {
+  headers: { 'Content-Type': header(formExchange.open.payload.headers, 'content-type') }
+}).formData();
+assert.deepEqual([...decodedFields.keys()], ['title', 'attachment', 'title', 'attachment']);
+assert.deepEqual(decodedFields.getAll('title'), ['Quarterly report', 'Second title']);
+assert.deepEqual(decodedFields.getAll('attachment').map(f => [f.name, f.type, f.size]), [
+  ['report.txt', 'text/plain', 12], ['empty.bin', 'application/octet-stream', 0]
+]);
 await respond(formExchange, 200, 'uploaded', { 'Content-Type': 'text/plain' });
 await xhrLoaded;
 assert.equal(xhr.responseText, 'uploaded');
@@ -516,6 +526,21 @@ assert.equal((await nextMessage()).type, 'opaqueHttpStreamCancel');
 await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
 assert.equal(messages.length, 0, 'cancelled request emitted a late chunk or end frame');
 assert.equal(slowBodyCancelled, true);
+
+const rejectedBody = new ReadableStream({
+  pull(controller) { controller.error(new Error('unreadable selected file')); }
+});
+const rejectedRequest = assert.rejects(context.fetch('?unreadable-body', {
+  method: 'POST', body: rejectedBody
+}), /unreadable selected file/);
+const failingOpen = await nextMessage();
+receive('opaqueHttpStreamRequestCredit', failingOpen.payload.requestId, { credit: 4 });
+await rejectedRequest;
+const bodyCancel = await nextMessage();
+assert.equal(bodyCancel.type, 'opaqueHttpStreamCancel');
+assert.equal(bodyCancel.payload.reason, 'request-body-error');
+await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+assert.equal(messages.length, 0, 'a failed body reader was pumped again');
 
 const uploadRetryBytes = Buffer.alloc(10 * 32 * 1024 + 29);
 for (let index = 0; index < uploadRetryBytes.length; index += 1) {

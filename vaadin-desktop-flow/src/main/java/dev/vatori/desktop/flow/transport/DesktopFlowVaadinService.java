@@ -230,7 +230,7 @@ final class DesktopFlowVaadinService extends VaadinService {
 
     @Override
     protected VaadinContext constructVaadinContext() {
-        return new DesktopFlowVaadinContext();
+        return new DesktopFlowVaadinContext(getDeploymentConfiguration().getProjectFolder());
     }
 
     @Override
@@ -380,7 +380,11 @@ final class DesktopFlowVaadinService extends VaadinService {
 
         private final Map<Class<?>, Object> attributes = new LinkedHashMap<>();
 
-        private DesktopFlowVaadinContext() {
+        private final Map<String, String> parameters;
+
+        private DesktopFlowVaadinContext(File projectFolder) {
+            parameters = projectFolder == null ? Map.of()
+                    : Map.of("project.basedir", projectFolder.getAbsolutePath());
             attributes.put(Lookup.class, DESKTOP_LOOKUP);
         }
 
@@ -412,12 +416,12 @@ final class DesktopFlowVaadinService extends VaadinService {
 
         @Override
         public Enumeration<String> getContextParameterNames() {
-            return Collections.emptyEnumeration();
+            return Collections.enumeration(parameters.keySet());
         }
 
         @Override
         public String getContextParameter(String name) {
-            return null;
+            return parameters.get(name);
         }
     }
 

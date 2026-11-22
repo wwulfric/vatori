@@ -1,4 +1,4 @@
-"""Run the public package, dev-compat and dev-vite commands in a disposable Maven reactor."""
+"""Exercise the public CLI with a disposable reactor and a standalone application."""
 import json
 import os
 from pathlib import Path
@@ -156,6 +156,24 @@ with tempfile.TemporaryDirectory() as temporary:
                    env=dict(environment, XDG_DATA_HOME=str(directory / "desktop data")), check=True, timeout=75)
     counter(relocated, directory)
     print("PASS public Linux package and interaction after relocation", flush=True)
+
+    # The reactor build above installed the framework into the shared Maven cache.
+    with tempfile.TemporaryDirectory(prefix="standalone app ") as external:
+        standalone = Path(external)
+        shutil.copytree(root / app / "src", standalone / "src")
+        pom = (root / app / "pom.xml").read_text().replace(
+            "<relativePath>../../pom.xml</relativePath>", "<relativePath/>")
+        (standalone / "pom.xml").write_text(pom)
+        with log.open("w") as output:
+            process = subprocess.Popen([*cli, "dev", external], cwd=directory, env=environment,
+                                       stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            wait_for(process, log, '"type":"webview.loaded"', seconds=180)
+            bundle, = staged.glob("dev.*")
+            close_host(process, bundle, log)
+        finally:
+            stop_on_failure(process)
+    print("PASS public Linux dev with a standalone Maven POM", flush=True)
 
     with log.open("w") as output:
         process = subprocess.Popen([*cli, "dev-compat", compat], cwd=directory, env=environment,

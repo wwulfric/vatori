@@ -25,6 +25,42 @@ returns zero. Fatal host or sidecar startup failures return nonzero. Linux
 `dev` writes diagnostics to the terminal. The macOS host logs are under
 `.build/native-hosts/macos`.
 
+## Run a standalone Maven application
+
+For a single-module pure Flow application in a separate checkout, install the
+framework artifacts from the same vatori revision as the CLI. Run this once
+from the vatori checkout and repeat it when updating the framework:
+
+```bash
+export VATORI_HOME="$PWD"
+export MAVEN_REPO="$VATORI_HOME/.m2/repository"
+mvn -Dmaven.repo.local="$MAVEN_REPO" -pl vaadin-desktop-flow -am -DskipTests install
+```
+
+The application can use its own group, artifact and version. To adapt the
+counter example, copy its `src`, `pom.xml` and `desktop-capabilities.json`
+into the application repository. In its POM, use the installed
+`dev.vatori:vaadin-desktop-parent:0.1.0-SNAPSHOT` with `<relativePath/>`.
+Set the `dev.vatori:vaadin-desktop-flow` dependency version to
+`0.1.0-SNAPSHOT` explicitly. The parent manages the Vaadin component versions
+and Shade configuration. Keep the Shade plugin declaration and set
+`vaadin.desktop.main-class` to the application's entry point.
+
+From the application directory, pass its absolute path to the checkout's CLI:
+
+```bash
+bash "$VATORI_HOME/bin/vaadin-desktop" dev "$PWD"
+# After closing the window:
+bash "$VATORI_HOME/bin/vaadin-desktop" package "$PWD"
+```
+
+On Linux run `./launch` inside the printed package directory. On macOS open
+the printed `.app`. The standalone workflow has real-window validation on
+Linux with GTK 4 and WebKitGTK 6.0. macOS uses the same Maven build path and
+still needs standalone native validation. These commands consume a locally
+installed snapshot and require the matching framework checkout for its CLI
+and host builder. The supported standalone commands are `dev` and `package`.
+
 ## Run With Frontend HMR
 
 ```bash

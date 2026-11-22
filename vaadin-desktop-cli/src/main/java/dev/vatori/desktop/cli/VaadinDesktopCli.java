@@ -53,6 +53,7 @@ public final class VaadinDesktopCli {
               bin/vaadin-desktop help
 
             dev uses a packaged standard Vaadin production bundle over Flow IPC.
+            dev and package also accept an absolute standalone Maven application directory.
             dev-vite uses the standard Vaadin frontend through a managed Vite server
             while Flow browser requests continue over opaque IPC.
             dev-compat requires the optional Spring Boot adapter and uses localhost HTTP.
@@ -103,6 +104,10 @@ public final class VaadinDesktopCli {
         try {
             Path root = repositoryRoot();
             Path module = resolveModule(root, args[1]);
+            boolean reactor = module.startsWith(root);
+            if (!reactor && !command.equals("dev") && !command.equals("package")) {
+                throw new CliException(1, command + " requires a vatori reactor module");
+            }
             ApplicationBundleInputs bundleInputs =
                     linux ? null : ApplicationBundleInputs.discover(module);
             String capabilityManifestFallbackMode =
@@ -111,13 +116,11 @@ public final class VaadinDesktopCli {
                     ? "compatibility-http"
                     : "flow-ipc";
             try (FrontendWorkspace workspace = new FrontendWorkspace(module)) {
-                DevelopmentInputs developmentInputs = buildSidecar(
-                        root,
-                        module,
-                        args[1],
-                        environment,
-                        out,
-                        command.equals("dev-vite"));
+                DevelopmentInputs developmentInputs = null;
+                if (reactor) {
+                    developmentInputs = buildSidecar(root, module, args[1], environment, out,
+                            command.equals("dev-vite"));
+                }
                 Path capabilityManifest = module.resolve("desktop-capabilities.json");
                 if (!Files.isRegularFile(capabilityManifest)) {
                     capabilityManifest = null;
@@ -129,7 +132,8 @@ public final class VaadinDesktopCli {
                             bundleInputs, developmentInputs, environment, out, err, workspace);
                 }
 
-                Path productionWebApp = buildProductionFrontend(root, module, args[1], environment, out);
+                Path productionWebApp = buildProductionFrontend(
+                        root, module, args[1], reactor, environment, out);
                 workspace.prepared();
                 Path runnableJar = findRunnableJar(module.resolve("target"));
                 Path webApp = transport.equals("flow-ipc") ? productionWebApp : null;
@@ -172,7 +176,7 @@ public final class VaadinDesktopCli {
 
     private static Path resolveModule(Path root, String value) throws CliException {
         Path module = root.resolve(value).normalize();
-        if (!module.startsWith(root) || !Files.isRegularFile(module.resolve("pom.xml"))) {
+        if (!Files.isRegularFile(module.resolve("pom.xml"))) {
             throw new CliException(1, "Application module not found: " + value);
         }
         return module;
@@ -220,6 +224,7 @@ public final class VaadinDesktopCli {
             Path root,
             Path module,
             String moduleSelector,
+            boolean reactor,
             Map<String, String> environment,
             PrintStream out) throws CliException {
         String maven = environment.getOrDefault("MAVEN_EXECUTABLE", "mvn");
@@ -230,16 +235,19 @@ public final class VaadinDesktopCli {
                 "MAVEN_REPO", root.resolve(".m2/repository").toString());
         String vaadinVersion = readVaadinVersion(root.resolve("pom.xml"));
         out.println("Building standard Vaadin production bundle for " + moduleSelector);
-        runProcess(root, List.of(
+        List<String> command = new ArrayList<>(List.of(
                 maven, mode, "-Dmaven.repo.local=" + repository,
                 "-f", module.resolve("pom.xml").toString(),
                 "-DskipTests", "-Dvaadin.productionMode=true",
                 "-Dvaadin.force.production.build=true",
                 "-Dfrontend.ignore.version.checks=true", "-Dmaven.jar.forceCreation=true",
-                "-Dvaadin.clean.build.frontend.files=false",
-                "com.vaadin:vaadin-maven-plugin:" + vaadinVersion
-                        + ":build-frontend",
-                "package"), environment, true);
+                "-Dvaadin.clean.build.frontend.files=false"));
+        if (!reactor) {
+            command.add("compile");
+        }
+        command.add("com.vaadin:vaadin-maven-plugin:" + vaadinVersion + ":build-frontend");
+        command.add("package");
+        runProcess(reactor ? root : module, command, environment, true);
         return requireWebApp(module);
     }
 

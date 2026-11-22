@@ -10,6 +10,7 @@ import uuid
 
 from gi.repository import GLib
 from sidecar_channel import SidecarChannel
+from host_trace import trace
 
 
 def identifier(value):
@@ -67,15 +68,22 @@ class Lifecycle:
         try:
             self.channel = SidecarChannel(java, env, assets.jar, self.on_message, self.on_failure)
         except OSError:
+            trace("send", "sidecar.startFailed", generation=self.generation, phase=self.phase)
             if self.phase == "initial":
                 raise
             self.after_failure(self.phase, "sidecar-launch-failed")
             return
         self.host.process = self.channel.process
+        self.exit_reported = False
+        self.expected_exit = True
+        trace("recv", "sidecar.started", generation=self.generation,
+              processIdentifier=self.channel.process.pid, transport=self.host.transport, phase=self.phase)
         self.timer = GLib.timeout_add(int(timeout * 1000), self.expired, self.channel)
 
     def expired(self, channel):
         self.timer = 0
+        code = "sidecarInitialReadyTimeout" if self.phase == "initial" else "sidecarReadyTimeout"
+        trace("send", "error", code=code, generation=self.generation, phase=self.phase)
         self.on_failure(channel, "Sidecar ready timed out")
         return False
 
@@ -98,6 +106,9 @@ class Lifecycle:
             raise ValueError("Unexpected sidecar ready")
         self.clear_timer()
         self.phase = "ready"
+        event = {"initial": "sidecar.ready", "recovering": "sidecar.recoveryReady",
+                 "candidate": "sidecar.replacementReady", "rollback": "sidecar.rollbackReady"}[phase]
+        trace("recv", event, generation=self.generation, processIdentifier=self.channel.process.pid)
         if phase in ("candidate", "rollback"):
             self.settle("replaced" if phase == "candidate" else "rolled-back")
         if self.attempts:
@@ -127,9 +138,17 @@ class Lifecycle:
                 self.settle("retirement-failed")
                 return self.fatal(f"Sidecar retirement failed: {error}")
             self.timer = 0
+            self.report_exit(channel)
             then()
             return False
         self.timer = GLib.timeout_add(25, check)
+
+    def report_exit(self, channel):
+        status = channel.process.poll()
+        if status is not None and not self.exit_reported:
+            self.exit_reported = True
+            trace("recv", "sidecar.exit", generation=self.generation, processIdentifier=channel.process.pid,
+                  status=status, expected=self.expected_exit)
 
     def fatal(self, reason):
         self.clear_timer()
@@ -141,6 +160,8 @@ class Lifecycle:
         if self.host.stopping or channel is not self.channel or channel.retired or self.phase == "failed":
             return False
         previous = self.phase
+        self.expected_exit = False
+        trace("send", "sidecar.failure", generation=self.generation, phase=previous)
         if previous == "initial" or self.host.transport != "flow-ipc":
             return self.fatal(reason)
         if previous == "ready" and reason != "Sidecar output closed":
@@ -169,6 +190,7 @@ class Lifecycle:
             delay = (500, 1000, 2000)[min(2, self.attempts)]
             self.attempts += 1
             self.phase = "recovering"
+            trace("recv", "sidecar.recoveryScheduled", generation=self.generation, attempt=self.attempts, delayMs=delay)
             self.timer = GLib.timeout_add(delay, self.restart)
 
     def restart(self):
@@ -182,6 +204,7 @@ class Lifecycle:
         if txn is None:
             return
         if txn["kind"] == "product":
+            trace("recv", "sidecar.productReplacementResult", generation=self.generation, status=outcome)
             txn["record"]["status"] = outcome
             if outcome == "replaced":
                 self.stable = txn["assets"]
@@ -309,3 +332,4 @@ class Lifecycle:
         if self.channel is not None:
             self.channel.retire(self.shutdown_frame())
             self.channel.reap()
+            self.report_exit(self.channel)

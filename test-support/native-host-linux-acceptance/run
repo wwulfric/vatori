@@ -42,7 +42,7 @@ timeout --kill-after=8s 90s "${runtime[@]}" "$root/test-support/native-host-linu
 bash "$root/test-support/native-host-linux-acceptance/native-smoke" "$work/push" "$work/framework"
 bash "$root/test-support/native-host-linux-acceptance/native-file-drop" "$work/framework"
 bash "$root/test-support/native-host-linux-acceptance/native-file-drop-wayland" "$work/framework"
-timeout --kill-after=8s 75s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/recovery.py" "$work/counter"
+timeout --kill-after=8s 75s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/recovery.py" "$work/counter" | tee "$work/recovery.log"
 timeout --kill-after=8s 60s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/recovery_contract.py" "$work/counter"
 timeout --kill-after=8s 65s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/recovery_windows.py" "$work/push"
 bash "$root/test-support/native-host-linux-acceptance/retired_scope" "$work/framework"
@@ -52,7 +52,8 @@ isolated() {
         "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/$2" "$3"
 }
 isolated 60s files_smoke.py "$work/counter"
-isolated 60s initial_navigation.py "$work/counter"
+isolated 60s initial_navigation.py "$work/counter" | tee "$work/navigation.log"
+"${runtime[@]}" "$root/test-support/native-host-linux-acceptance/host_trace_check.py" "$work/counter" "$work/recovery.log" "$work/navigation.log"
 isolated 45s file_drop_contract.py "$work/counter"
 isolated 120s files_ipc.py "$work/framework"
 isolated 45s shutdown_cleanup.py "$work/counter"

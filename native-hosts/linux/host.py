@@ -21,6 +21,7 @@ from development_server import DevelopmentServer
 from native_window import install_window_actions
 from native_cleanup import NativeCleanup
 from native_file_drop import DROP_PERMISSIONS
+from host_trace import trace
 from sidecar_lifecycle import Assets, Lifecycle, identifier
 
 
@@ -135,6 +136,8 @@ class Host:
         self.status = 0
         jar = resource(ROOT, config["sidecarJar"])
         stable = Assets(jar, getattr(self, "webapp", None), application_resources)
+        trace("recv", "launch", host="gtk4-webkitgtk", transport=self.transport)
+        trace("send", "ready", host="gtk4-webkitgtk", protocolVersion=1, transport=self.transport)
         self.lifecycle = Lifecycle(self, config, stable, self.candidate_assets, lambda: envelope("shutdown", {}))
 
     @staticmethod
@@ -236,6 +239,8 @@ class Host:
                            "permissionReason": reason if allowed else "manifest-denied",
                            **result}
                 reply = envelope("capabilityResult", payload, message["correlationId"])
+                trace("send", "capabilityResult", command=command, windowId=owner, generation=generation,
+                      success=payload.get("success"), permissionDecision=payload["permissionDecision"])
                 self.send({**reply, **state.scope})
 
         if not allowed:
@@ -471,9 +476,11 @@ class Host:
         install_window_actions(widget, self.close)
         state = WindowState(scope, widget, view, route, DesktopCapabilities(widget, self.cleanup))
         self.windows[scope["windowId"]] = state
+        trace("send", "window.create", generation=self.lifecycle.generation, **scope)
         widget.connect("close-request", self.window_closed, scope["windowId"])
         self.load_window(state)
         widget.present()
+        trace("recv", "window.ready", generation=self.lifecycle.generation, **scope)
         return state
 
     def clear_initial_navigation(self):
@@ -498,6 +505,7 @@ class Host:
                 elif event == WebKit.LoadEvent.COMMITTED:
                     committed = True
                 elif event == WebKit.LoadEvent.FINISHED and committed:
+                    trace("recv", "webview.loaded", generation=generation, **state.scope)
                     self.clear_initial_navigation()
 
             def failed(*_):
@@ -509,6 +517,8 @@ class Host:
             def expired():
                 self.navigation_deadline = 0
                 self.clear_initial_navigation()
+                trace("send", "error", code="flowIpcInitialNavigationTimeout", generation=generation,
+                      timeoutSeconds=INITIAL_NAVIGATION_TIMEOUT_MS // 1000, **state.scope)
                 return self.fail(f"flowIpcInitialNavigationTimeout windowId={state.scope['windowId']} "
                                  f"generation={generation} timeoutMs={INITIAL_NAVIGATION_TIMEOUT_MS}")
 
@@ -549,6 +559,7 @@ class Host:
             widget.set_focus(None)
             widget.set_child(None)
             self.send({**envelope("windowClosed", {"windowId": label}), **state.scope})
+            trace("send", "windowClosed", generation=self.lifecycle.generation, **state.scope)
         if not self.windows:
             self.loop.quit()
         return False
@@ -568,7 +579,10 @@ class Host:
             self.stopping = True
             for state in list(self.windows.values()):
                 state.window.close()
+            trace("recv", "host.nativeResourceDrainStarted", pendingCount=len(self.cleanup.pending), timeoutSeconds=2)
             drained = self.cleanup.drain()
+            trace("recv", "host.nativeResourceDrainCompleted", drained=drained,
+                  pendingCount=len(self.cleanup.pending), failureCount=self.cleanup.failures)
             if not drained:
                 print(f"Native cleanup incomplete (pending={len(self.cleanup.pending)}, "
                       f"failures={self.cleanup.failures})", file=sys.stderr, flush=True)
@@ -576,10 +590,14 @@ class Host:
             self.send(envelope("shutdown", {}))
             try:
                 self.lifecycle.stop()
+                trace("recv", "host.sidecarShutdownCompleted", succeeded=True)
             except (OSError, subprocess.TimeoutExpired) as error:
+                trace("recv", "host.sidecarShutdownFailed", succeeded=False)
                 print(f"Sidecar shutdown could not confirm process exit: {error}", file=sys.stderr)
                 self.status = 1
         status = self.status or int(orderly_shutdown and self.process.returncode != 0)
+        if status and self.process.returncode is not None:
+            trace("recv", "host.failureShutdownCompleted", exitStatus=status)
         return status
 
 

@@ -33,8 +33,10 @@ bash bin/vaadin-desktop dev-vite examples/counter-app
 The CLI prepares the standard Vaadin Vite workspace, starts Vite on a random
 loopback port and keeps it alive with the native host. Vite serves frontend
 modules and HMR only; Flow browser requests and push still cross opaque IPC.
-Stopping the app also stops Vite and removes files that this session generated
-without deleting pre-existing frontend workspace files. The CLI consumes the
+Stopping the app also stops Vite. The CLI preserves application sources, editable
+frontend configuration and package-manager caches. It cleans its temporary build
+POM and an unchanged, newly generated `vite.generated.ts` when the workspace is idle.
+The CLI consumes the
 building Maven session's selected effective reactor model, so active-profile
 modules, effective compile source/resource roots, local POMs and root `.mvn`
 configuration trigger a rebuild. Build-configuration changes also refresh the

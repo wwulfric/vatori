@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+dir=$(cd "$(dirname "$0")" && pwd)
+backend=x11
+if [[ ${1:-} == --wayland ]]; then
+    backend=wayland
+    shift
+fi
+[[ $# == 1 ]] || { echo "Usage: native-file-drop [--wayland] staged-framework" >&2; exit 2; }
+private=$(mktemp -d)
+trap 'rm -rf -- "$private"' EXIT
+stage=$private/framework
+cp -R --reflink=auto "$1" "$stage"
+mkdir -p "$private"/{data,config,cache}
+mkdir -m 700 "$private/runtime"
+driver() {
+    local mode=$1
+    local -a command=(timeout --kill-after=8s 100s uv run --no-project --python /usr/bin/python3 python
+        "$dir/native_drop_smoke.py" "$stage" "$backend" "$mode")
+    if [[ $backend == x11 ]]; then
+        env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$private/runtime" XDG_DATA_HOME="$private/data" \
+            XDG_CONFIG_HOME="$private/config" XDG_CACHE_HOME="$private/cache" GDK_BACKEND=x11 GTK_A11Y=none \
+            GIO_USE_VFS=local PYTHONDONTWRITEBYTECODE=1 xvfb-run -a -s '-screen 0 1600x1200x24' \
+            dbus-run-session -- "${command[@]}"
+    else
+        env GDK_BACKEND=wayland GTK_A11Y=none GIO_USE_VFS=local PYTHONDONTWRITEBYTECODE=1 "${command[@]}"
+    fi
+}
+for mode in allowed no-subscribe no-release; do
+    commands='"fileDrop.subscribe","fileDrop.unsubscribe","fileGrant.read","fileGrant.release"'
+    case $mode in
+        no-subscribe) commands='"fileDrop.unsubscribe","fileGrant.read","fileGrant.release"' ;;
+        no-release) commands='"fileDrop.subscribe","fileDrop.unsubscribe","fileGrant.read"' ;;
+    esac
+    printf '{"schemaVersion":1,"permissionMode":"manifest-enforced","windows":[{"label":"main","commands":[%s]}]}\n' \
+        "$commands" > "$stage/desktop-capabilities.json"
+    driver "$mode"
+done

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+dir=$(cd "$(dirname "$0")" && pwd)
+if [[ $# == 1 ]]; then
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    mkdir -m 700 "$work/runtime"
+    env -u SWAYSOCK -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$work/runtime" \
+        XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" \
+        xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- \
+        bash "$0" --nested "$1"
+    exit
+fi
+[[ $# == 2 && $1 == --nested ]]
+printf '%s\n' 'xwayland disable' 'output * resolution 1600x1100 scale 1' > "$XDG_RUNTIME_DIR/sway.conf"
+WLR_BACKENDS=x11 WLR_RENDERER=pixman sway -c "$XDG_RUNTIME_DIR/sway.conf" > "$XDG_RUNTIME_DIR/sway.log" 2>&1 &
+compositor=$!
+trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" || true' EXIT
+shopt -s nullglob
+for ((attempt=0; attempt<100; attempt++)); do
+    sockets=("$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
+    displays=("$XDG_RUNTIME_DIR"/wayland-*)
+    for display in "${displays[@]}"; do
+        if [[ -S $display && ${#sockets[@]} == 1 ]]; then
+            export SWAYSOCK=${sockets[0]} WAYLAND_DISPLAY=${display##*/} GDK_BACKEND=wayland
+            if swaymsg -q -t get_outputs; then
+                bash "$dir/native-file-drop" --wayland "$2"
+                exit
+            fi
+        fi
+    done
+    kill -0 "$compositor" 2>/dev/null || break
+    sleep .05
+done
+cat "$XDG_RUNTIME_DIR/sway.log" >&2
+exit 1

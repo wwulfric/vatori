@@ -1,6 +1,5 @@
 package dev.vatori.desktop.flow.transport;
 
-import com.vaadin.flow.internal.UrlUtil;
 import com.vaadin.flow.server.AbstractStreamResource;
 import com.vaadin.flow.server.RequestHandler;
 import com.vaadin.flow.server.StreamResource;
@@ -97,14 +96,9 @@ final class DesktopStreamResourceRequestHandler implements RequestHandler {
         if (!pathInfo.startsWith(StreamRequestHandler.DYN_RES_PREFIX)) {
             return null;
         }
-        int nameStart = pathInfo.lastIndexOf('/');
-        if (nameStart < 0) {
-            return null;
-        }
-        String prefix = pathInfo.substring(0, nameStart + 1);
-        String name = pathInfo.substring(nameStart + 1);
         try {
-            return new URI(prefix + UrlUtil.encodeURIComponent(name));
+            // The desktop request retains the raw URI path, as registered by Flow.
+            return new URI(pathInfo);
         } catch (URISyntaxException ignored) {
             return null;
         }

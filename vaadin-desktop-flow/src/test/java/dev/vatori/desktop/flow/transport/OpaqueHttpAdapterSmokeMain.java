@@ -581,7 +581,7 @@ public final class OpaqueHttpAdapterSmokeMain {
     }
 
     @SuppressWarnings("removal")
-    private static void verifyStreamResourceThroughRequestChain() {
+    private static void verifyStreamResourceThroughRequestChain() throws IOException {
         DesktopFlowOpaqueHttpSession opaqueSession = DesktopFlowOpaqueHttpSession.create(
                 "opaque-stream-smoke-session", "opaque-stream-smoke", "", Div.class);
         VaadinSession session = vaadinSession(opaqueSession);
@@ -592,7 +592,7 @@ public final class OpaqueHttpAdapterSmokeMain {
         session.lock();
         try {
             StreamResource resource = new StreamResource(
-                    "opaque-stream-probe.txt",
+                    "月报 50%+done.txt",
                     (output, writerSession) -> {
                         if (writerSession != session || VaadinSession.getCurrent() != session) {
                             throw new IllegalStateException(
@@ -610,11 +610,8 @@ public final class OpaqueHttpAdapterSmokeMain {
         }
 
         try {
-            DesktopFlowHttpResponse response = opaqueSession.handle(
-                    "GET",
-                    "https://app.vatori.invalid/" + registration.getResourceUri(),
-                    Map.of(),
-                    new byte[0]);
+            String url = "https://app.vatori.invalid/" + registration.getResourceUri();
+            DesktopFlowHttpResponse response = opaqueSession.handle("GET", url, Map.of(), new byte[0]);
             if (response.statusCode() != 200
                     || !new String(response.body(), StandardCharsets.UTF_8)
                     .equals("opaque stream resource\n")
@@ -622,6 +619,14 @@ public final class OpaqueHttpAdapterSmokeMain {
                     .equals(List.of("request-chain"))) {
                 throw new IllegalStateException(
                         "Opaque adapter did not serve StreamResource through the request chain");
+            }
+            var head = new AtomicReference<DesktopFlowHttpResponseHead>();
+            var streamed = new ByteArrayOutputStream();
+            opaqueSession.handleStreaming("GET", url, Map.of(), InputStream.nullInputStream(),
+                    0, head::set, streamed);
+            if (head.get().statusCode() != response.statusCode()
+                    || !Arrays.equals(streamed.toByteArray(), response.body())) {
+                throw new IllegalStateException("Streaming did not preserve the registered resource URI");
             }
         } finally {
             session.lock();

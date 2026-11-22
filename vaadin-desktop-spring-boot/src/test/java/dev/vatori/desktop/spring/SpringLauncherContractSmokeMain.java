@@ -7,9 +7,14 @@ import dev.vatori.desktop.spring.launcherfixture.LauncherContractLifecycle;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 public final class SpringLauncherContractSmokeMain {
     private static final String TRANSPORT_PROPERTY = "vaadin.desktop.transport";
@@ -17,7 +22,7 @@ public final class SpringLauncherContractSmokeMain {
     private SpringLauncherContractSmokeMain() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         String flowOutput = launchFlowUntilEof();
         assertReady(flowOutput, "flow-ipc", false);
         String compatibilityOutput = launchCompatibilityUntilShutdown(
@@ -55,17 +60,38 @@ public final class SpringLauncherContractSmokeMain {
         }
     }
 
-    private static String launchCompatibilityUntilShutdown(byte[] input) {
+    private static String launchCompatibilityUntilShutdown(byte[] input) throws IOException {
         String previousTransport = System.getProperty(TRANSPORT_PROPERTY);
         InputStream previousIn = System.in;
         PrintStream previousOut = System.out;
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
-        try {
+        try (ServerSocket reserved = new ServerSocket(0)) {
             System.setProperty(TRANSPORT_PROPERTY, "compatibility-http");
             System.setIn(new ByteArrayInputStream(input));
-            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8) {
+                @Override
+                public void println(String line) {
+                    super.println(line);
+                    if (line != null && line.startsWith("VFIPC ") && line.contains("\"type\":\"ready\"")) {
+                        var endpoint = Pattern.compile("\"applicationUrl\":\"http://127\\.0\\.0\\.1:(\\d+)/\"").matcher(line);
+                        if (!endpoint.find()) {
+                            throw new AssertionError("Expected loopback URL in ready");
+                        }
+                        int port = Integer.parseInt(endpoint.group(1));
+                        if (port == reserved.getLocalPort()) {
+                            throw new AssertionError("Compatibility server used the application's reserved port");
+                        }
+                        try (Socket client = new Socket()) {
+                            client.connect(new InetSocketAddress("127.0.0.1", port), 2000);
+                        } catch (IOException error) {
+                            throw new AssertionError("Announced endpoint is unreachable", error);
+                        }
+                    }
+                }
+            });
             SpringDesktopLauncher.launch(
-                    LauncherContractApplication.class, application(), new String[0]);
+                    LauncherContractApplication.class, application(), new String[]{
+                            "--server.port=" + reserved.getLocalPort(), "--server.address=127.0.0.2"});
             return captured.toString(StandardCharsets.UTF_8);
         } finally {
             System.setIn(previousIn);

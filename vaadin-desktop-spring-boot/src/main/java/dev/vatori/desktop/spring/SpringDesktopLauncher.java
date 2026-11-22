@@ -9,10 +9,10 @@ import dev.vatori.desktop.flow.ipc.SidecarRuntime;
 import dev.vatori.desktop.flow.ipc.SidecarTransport;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 
 import java.lang.reflect.Method;
 import java.net.URI;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -71,34 +71,17 @@ public final class SpringDesktopLauncher {
             Class<?> springBootApplicationClass,
             DesktopApplication application,
             String[] args) {
-        ConfigurableApplicationContext context = new SpringApplicationBuilder(
+        try (ConfigurableApplicationContext context = new SpringApplicationBuilder(
                 springBootApplicationClass)
-                .properties(compatibilityProperties())
-                .run(args);
-        URI applicationUri = URI.create(
-                "http://127.0.0.1:" + resolvePort(context) + "/");
-        runCompatibilitySidecar(context, application, args, applicationUri);
-    }
-
-    static void runCompatibilitySidecar(
-            ConfigurableApplicationContext context,
-            DesktopApplication application,
-            String[] args,
-            URI applicationUri) {
-        try {
+                .initializers(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
+                        new MapPropertySource("vatoriCompatibilityEndpoint", Map.of(
+                                "server.address", "127.0.0.1", "server.port", "0"))))
+                .properties(Map.of("vaadin.desktop.compatibility-mode", "true",
+                        "vaadin.launch-browser", "false"))
+                .run(args)) {
+            URI applicationUri = URI.create("http://127.0.0.1:" + resolvePort(context) + "/");
             SidecarRuntime.runCompatibility(application, applicationUri, args);
-        } finally {
-            context.close();
         }
-    }
-
-    private static Map<String, Object> compatibilityProperties() {
-        Map<String, Object> properties = new LinkedHashMap<>();
-        properties.put("server.address", "127.0.0.1");
-        properties.put("server.port", "0");
-        properties.put("vaadin.desktop.compatibility-mode", "true");
-        properties.put("vaadin.launch-browser", "false");
-        return properties;
     }
 
     private static int resolvePort(ConfigurableApplicationContext context) {

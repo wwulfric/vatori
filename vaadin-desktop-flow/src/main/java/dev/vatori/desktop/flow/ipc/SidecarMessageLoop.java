@@ -118,6 +118,9 @@ final class SidecarMessageLoop {
             }
             switch (type) {
                 case "capabilityResult" -> nativeBridge.complete(scope, envelope);
+                // Revoke immediately, including receivers waiting for the UI lock
+                // on a window handler lane when WebKit replaced their document.
+                case "fileDropRetired" -> nativeBridge.retireFileDrop(scope, envelope.string("subscriptionId"));
                 case "windowClosed" -> {
                     retiredScopes.add(scope);
                     nativeBridge.closeScope(scope);

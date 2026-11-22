@@ -28,6 +28,23 @@ exit before receiving the receipt. The new JVM queries the native owner's
 latest record. `replaced` means valid ready and resource handoff/reload; no Java
 heap state retention or application-specific health check is implied.
 
+## Native file drop
+
+A Flow IPC view subscribes with the scoped `fileDrop.subscribe` command and a
+`subscriptionId`. The Linux host checks the window's permissions for
+`fileDrop.subscribe`, `fileDrop.unsubscribe`, `fileGrant.read` and
+`fileGrant.release`. The matching `fileDrop.unsubscribe` command removes
+the registration.
+
+After GTK accepts a drop, the host sends a `fileDrop` envelope on the
+subscribing session, UI and window. Its payload contains `subscriptionId`
+and an ordered `files` array. Each entry carries `grantId`, `filename`,
+`byteCount` and `maxReadBytes`. Reads and releases use the existing file
+grant commands. File contents and absolute paths stay out of the event.
+When a new top-level document commits in the same window, the host retires the
+old receiver and sends `fileDropRetired` with its `subscriptionId`. A delayed
+retirement applies only to the matching registration.
+
 ## Framing And Version
 
 Each message is a single JSON object prefixed by the stable text `VFIPC ` and

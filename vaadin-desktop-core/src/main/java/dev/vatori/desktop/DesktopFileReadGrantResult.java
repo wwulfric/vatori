@@ -1,11 +1,9 @@
 package dev.vatori.desktop;
 
-import java.math.BigInteger;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * A normalized terminal outcome from
@@ -54,19 +52,12 @@ public final class DesktopFileReadGrantResult {
         }
         if (commandResult.success()
                 && Boolean.FALSE.equals(payload.get("canceled"))) {
-            String grantId = canonicalUuid(payload.get("grantId"));
-            String filename = nonBlankString(payload.get("filename"));
-            Long byteCount = nonNegativeLong(payload.get("byteCount"));
-            Integer maxReadBytes = positiveInteger(payload.get("maxReadBytes"));
             Object securityScoped = payload.get("securityScoped");
-            if (grantId != null && filename != null && byteCount != null
-                    && maxReadBytes != null
-                    && securityScoped instanceof Boolean scoped) {
-                DesktopFileReadGrant grant = new DesktopFileReadGrant(
-                        nativeBridge, grantId, filename, byteCount,
-                        maxReadBytes, scoped);
-                return result(Outcome.SELECTED, Optional.of(grant),
-                        publicCommandResult);
+            if (securityScoped instanceof Boolean scoped) {
+                var grant = DesktopFileReadGrant.fromNativeDescriptor(nativeBridge, payload, scoped);
+                if (grant.isPresent()) {
+                    return result(Outcome.SELECTED, grant, publicCommandResult);
+                }
             }
         }
         return result(Outcome.ERROR, Optional.empty(), publicCommandResult);
@@ -102,43 +93,4 @@ public final class DesktopFileReadGrantResult {
                 commandResult.error());
     }
 
-    private static String canonicalUuid(Object value) {
-        if (!(value instanceof String text) || text.isBlank()) {
-            return null;
-        }
-        try {
-            UUID parsed = UUID.fromString(text);
-            return parsed.toString().equalsIgnoreCase(text) ? text : null;
-        } catch (IllegalArgumentException ignored) {
-            return null;
-        }
-    }
-
-    private static String nonBlankString(Object value) {
-        return value instanceof String text && !text.isBlank() ? text : null;
-    }
-
-    private static Long nonNegativeLong(Object value) {
-        Long exact = exactLong(value);
-        return exact != null && exact >= 0 ? exact : null;
-    }
-
-    private static Integer positiveInteger(Object value) {
-        Long exact = exactLong(value);
-        return exact != null && exact > 0 && exact <= Integer.MAX_VALUE
-                ? exact.intValue()
-                : null;
-    }
-
-    private static Long exactLong(Object value) {
-        if (value instanceof Byte || value instanceof Short
-                || value instanceof Integer || value instanceof Long) {
-            return ((Number) value).longValue();
-        }
-        if (value instanceof BigInteger integer
-                && integer.bitLength() < Long.SIZE) {
-            return integer.longValue();
-        }
-        return null;
-    }
 }

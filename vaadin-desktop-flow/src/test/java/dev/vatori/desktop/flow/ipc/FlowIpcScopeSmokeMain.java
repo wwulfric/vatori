@@ -45,6 +45,7 @@ public final class FlowIpcScopeSmokeMain {
     }
 
     public static void main(String[] args) throws Exception {
+        FileDropScopeSmoke.verify();
         verifyOpaqueRequestBodyCredits();
         verifyOpaqueRequestBodyCancelUnblocksReader();
         verifyOpaqueResponseBackpressureAndCancel();

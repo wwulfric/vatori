@@ -55,6 +55,7 @@ public final class FlowIpcScopeSmokeMain {
         verifyWindowCloseScopeBeforeCancellation();
         verifyWindowCloseFollowsQueuedRequests();
         verifyDifferentWindowHandlersCanProgressIndependently();
+        verifyFileDropDuringUpload();
         verifyReopenedWindowWaitsForPriorCloseTeardown();
         verifyRetiredScopeFramesAreFencedAcrossReopen();
         verifyRepeatedReopenSessionOwnership();
@@ -1794,6 +1795,60 @@ public final class FlowIpcScopeSmokeMain {
         if (secondaryTimedOut.get() || mainProgressed.getCount() != 0) {
             throw new IllegalStateException(
                     "One blocked window prevented another window from progressing");
+        }
+    }
+
+    private static void verifyFileDropDuringUpload() throws Exception {
+        var scope = new FlowIpcScope("main", "upload-session", "main");
+        var output = new SidecarOutput(new PrintStream(new ByteArrayOutputStream()), "", scope);
+        var writer = new PipedWriter();
+        var loop = new SidecarMessageLoop(new BufferedReader(new PipedReader(writer)),
+                output, new SidecarNativeBridge(output, scope), scope);
+        var sessionLock = new java.util.concurrent.locks.ReentrantLock();
+        var dropWaiting = new CountDownLatch(1);
+        var dropDelivered = new CountDownLatch(1);
+        var body = new OpaqueHttpRequestBodyInputStream(1, ignored -> {});
+        var bodyFinished = new CountDownLatch(1);
+        loop.register("fileDrop", (owner, event, id, correlation) -> {
+            dropWaiting.countDown();
+            sessionLock.lock();
+            try {
+                dropDelivered.countDown();
+            } finally {
+                sessionLock.unlock();
+            }
+        });
+        loop.register("opaqueHttpStreamChunk", (owner, event, id, correlation) ->
+                body.accept(0, new byte[]{42}));
+        loop.register("opaqueHttpStreamEnd", (owner, event, id, correlation) -> {
+            body.finish(1, 1);
+            bodyFinished.countDown();
+        });
+        Thread reader = Thread.ofVirtual().start(loop::run);
+        try (writer; body) {
+            // Multipart parsing owns the session lock while it waits for the remaining body.
+            sessionLock.lock();
+            try {
+                writer.write(SidecarWire.PREFIX + envelope("fileDrop", "drop", scope.sessionId(), "main") + "\n");
+                writer.flush();
+                if (!dropWaiting.await(5, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Drop callback was not dispatched");
+                }
+                for (String type : List.of("opaqueHttpStreamChunk", "opaqueHttpStreamEnd")) {
+                    writer.write(SidecarWire.PREFIX + envelope(type, type, scope.sessionId(), "main") + "\n");
+                }
+                writer.flush();
+                if (!bodyFinished.await(5, TimeUnit.SECONDS) || !Arrays.equals(body.readAllBytes(), new byte[]{42})) {
+                    throw new AssertionError("File drop blocked the same window's upload stream");
+                }
+            } finally {
+                sessionLock.unlock();
+            }
+            if (!dropDelivered.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("Drop was lost after upload completion");
+            }
+        } finally {
+            reader.join(6000);
         }
     }
 

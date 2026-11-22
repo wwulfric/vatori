@@ -27,7 +27,7 @@ final class SidecarMessageLoop {
     private final FlowIpcScope defaultScope;
     private final Map<String, Handler> handlers = new LinkedHashMap<>();
     private final Object handlerLaneLock = new Object();
-    private final Map<String, WindowHandlerLane> handlerLanes = new HashMap<>();
+    private final Map<LaneKey, WindowHandlerLane> handlerLanes = new HashMap<>();
     // The stdin reader is the sole owner. Exact tombstones live until loop exit.
     private final Set<FlowIpcScope> retiredScopes = new HashSet<>();
     private final AtomicLong handlerLaneSequence = new AtomicLong();
@@ -124,7 +124,7 @@ final class SidecarMessageLoop {
                     FlowIpcScope handlerScope = scope;
                     String handlerId = id;
                     String handlerCorrelationId = correlationId;
-                    dispatchHandler(handlerScope, true, () -> invokeHandler(
+                    dispatchHandler(new LaneKey(scope.windowId(), false), true, () -> invokeHandler(
                                     (ignoredScope, ignoredEnvelope, ignoredId,
                                             ignoredCorrelationId) ->
                                             windowClosedHandler.accept(handlerScope),
@@ -143,7 +143,10 @@ final class SidecarMessageLoop {
                         FlowIpcScope handlerScope = scope;
                         String handlerId = id;
                         String handlerCorrelationId = correlationId;
-                        dispatchHandler(handlerScope, false, () -> invokeHandler(
+                        // Drop listeners may wait for a session lock held by a request
+                        // still consuming stream chunks on the transport lane.
+                        boolean fileDrop = type.equals("fileDrop");
+                        dispatchHandler(new LaneKey(scope.windowId(), fileDrop), fileDrop, () -> invokeHandler(
                                         handler,
                                         handlerScope,
                                         envelope,
@@ -168,7 +171,7 @@ final class SidecarMessageLoop {
     }
 
     private void dispatchHandler(
-            FlowIpcScope scope,
+            LaneKey key,
             boolean retireLaneWhenIdle,
             Runnable task) {
         WindowHandlerLane lane;
@@ -178,14 +181,14 @@ final class SidecarMessageLoop {
                         "Sidecar handler lanes are closed");
             }
             lane = handlerLanes.computeIfAbsent(
-                    scope.windowId(), ignored -> newHandlerLane());
+                    key, ignored -> newHandlerLane());
             lane.pendingTasks++;
             lane.executor.execute(() -> {
                 try {
                     task.run();
                 } finally {
                     finishHandlerTask(
-                            scope.windowId(), lane, retireLaneWhenIdle);
+                            key, lane, retireLaneWhenIdle);
                 }
             });
         }
@@ -204,7 +207,7 @@ final class SidecarMessageLoop {
     }
 
     private void finishHandlerTask(
-            String windowId,
+            LaneKey key,
             WindowHandlerLane lane,
             boolean retireLaneWhenIdle) {
         boolean shutdown = false;
@@ -214,7 +217,7 @@ final class SidecarMessageLoop {
                 lane.retireWhenIdle = true;
             }
             if (lane.pendingTasks == 0 && lane.retireWhenIdle
-                    && handlerLanes.remove(windowId, lane)) {
+                    && handlerLanes.remove(key, lane)) {
                 shutdown = true;
             }
         }
@@ -284,6 +287,8 @@ final class SidecarMessageLoop {
                 String id,
                 String correlationId);
     }
+
+    private record LaneKey(String windowId, boolean fileDrop) {}
 
     private static final class WindowHandlerLane {
         private final ExecutorService executor;

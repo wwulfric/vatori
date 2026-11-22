@@ -43,6 +43,10 @@ public final class DesktopNotificationContractSmokeMain {
         check(DesktopCommandResult.ok(payload),
                 DesktopNotificationResult.Outcome.SCHEDULED,
                 Optional.of("native-request-123"));
+        payload.put("mode", "native-freedesktop-notifications");
+        payload.put("notificationId", "41");
+        check(DesktopCommandResult.ok(payload),
+                DesktopNotificationResult.Outcome.SCHEDULED, Optional.of("41"));
     }
 
     private static void classifiesRequiredAndDeniedAuthorization() {

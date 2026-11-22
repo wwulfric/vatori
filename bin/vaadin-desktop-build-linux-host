@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+app=${1:?destination directory required}
+shift
+mode=${4:-package}
+case "$mode" in dev|package|dev-compat|dev-vite) ;; *) echo "Unknown Linux host mode: $mode" >&2; exit 2 ;; esac
+mkdir "$app/Sidecar"
+cp "$1" "$app/Sidecar/application.jar"
+if [[ $mode == dev || $mode == package ]]; then cp -R "$2" "$app/FlowWebApp"; fi
+cp "$root"/native-hosts/macos/Resources/FlowIpc*Bridge.js "$app/"
+cp "$root"/native-hosts/linux/*.py "$app/"
+if [[ $mode == package ]]; then
+    uv run --no-project --python /usr/bin/python3 python - "$3/desktop-capabilities.json" "$app/desktop-capabilities.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+source, destination = map(Path, sys.argv[1:])
+manifest = json.loads(source.read_text()) if source.exists() else {
+    "schemaVersion": 1, "permissionMode": "manifest-enforced", "windows": []}
+if manifest.get("permissionMode") != "manifest-enforced":
+    sys.exit("Product capability manifest must use permissionMode=manifest-enforced")
+destination.write_text(json.dumps(manifest))
+PY
+elif [[ -f "$3/desktop-capabilities.json" ]]; then
+    cp "$3/desktop-capabilities.json" "$app/"
+else
+    echo '{"schemaVersion":1,"permissionMode":"allow-all-dev","windows":[]}' > "$app/desktop-capabilities.json"
+fi
+mkdir "$app/Application"
+for resources in "$3/src/main/desktop/resources" "$3/src/main/desktop/linux/resources"; do
+    if [[ -e "$resources" || -L "$resources" ]]; then
+        if [[ ! -d "$resources" || -L "$resources" || -n $(find "$resources" -type l -print -quit) ]]; then
+            echo "Application resources must be a self-contained directory: $resources" >&2
+            exit 1
+        fi
+        cp -R "$resources/." "$app/Application/"
+    fi
+done
+transport=flow-ipc
+webapp='"FlowWebApp"'
+server=null
+if [[ $mode == dev-vite ]]; then
+    [[ ${5:-} =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || { echo "Invalid Vite origin" >&2; exit 2; }
+    webapp=null
+    server="{\"origin\":\"$5\",\"entryPath\":\"/index.html\"}"
+fi
+if [[ $mode == dev-compat ]]; then transport=compatibility-http; webapp=null; fi
+cat > "$app/VatoriHost.json" <<JSON
+{"version":1,"transport":"$transport","sidecarJar":"Sidecar/application.jar",
+ "webApp":$webapp,"webAppDevelopmentServer":$server,"applicationResources":"Application",
+ "opaqueBridge":"FlowIpcOpaqueHttpBridge.js","pushBridge":"FlowIpcPushBridge.js",
+ "capabilityManifest":"desktop-capabilities.json","sidecarStartup":{"readyTimeoutSeconds":30},
+ "recovery":{"restartLimit":3,"readyTimeoutSeconds":15,"stableRunSeconds":30}}
+JSON
+cat > "$app/launch" <<'SH'
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")"
+exec uv run --no-project --python /usr/bin/python3 python host.py
+SH
+chmod +x "$app/launch"

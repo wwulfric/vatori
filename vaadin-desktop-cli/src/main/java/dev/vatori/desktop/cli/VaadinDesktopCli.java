@@ -93,8 +93,10 @@ public final class VaadinDesktopCli {
             err.println("Usage: bin/vaadin-desktop " + command + " <module>");
             return 2;
         }
-        if (!System.getProperty("os.name", "").toLowerCase().contains("mac")) {
-            err.println("Vaadin Desktop currently provides only native-hosts/macos.");
+        String platform = System.getProperty("os.name", "").toLowerCase();
+        boolean linux = platform.equals("linux");
+        if (!linux && !platform.contains("mac")) {
+            err.println("No native host for " + platform);
             return 1;
         }
 
@@ -102,7 +104,7 @@ public final class VaadinDesktopCli {
             Path root = repositoryRoot();
             Path module = resolveModule(root, args[1]);
             ApplicationBundleInputs bundleInputs =
-                    ApplicationBundleInputs.discover(module);
+                    linux ? null : ApplicationBundleInputs.discover(module);
             String capabilityManifestFallbackMode =
                     capabilityManifestFallbackMode(command);
             String transport = command.equals("dev-compat")
@@ -131,6 +133,12 @@ public final class VaadinDesktopCli {
                 workspace.prepared();
                 Path runnableJar = findRunnableJar(module.resolve("target"));
                 Path webApp = transport.equals("flow-ipc") ? productionWebApp : null;
+                if (linux) {
+                    return runProcess(root, List.of("bash",
+                            root.resolve("bin/vaadin-desktop-linux-dev").toString(),
+                            runnableJar.toString(), webApp == null ? "" : webApp.toString(),
+                            module.toString(), command), environment, true);
+                }
                 Path app = buildMacosHost(root, transport, runnableJar, webApp,
                         capabilityManifest, capabilityManifestFallbackMode, null,
                         bundleInputs, environment);
@@ -260,9 +268,23 @@ public final class VaadinDesktopCli {
                              module, developmentEnvironment, out)) {
             DevelopmentWebApp developmentWebApp = new DevelopmentWebApp(
                     vite.origin(), "/index.html");
-            Path logDirectory = root.resolve(".build/native-hosts/macos");
-            Path app = buildMacosHost(root, "flow-ipc", runnableJar, null, capabilityManifest,
-                    capabilityManifestFallbackMode, developmentWebApp, bundleInputs, developmentEnvironment);
+            boolean linux = System.getProperty("os.name", "").equalsIgnoreCase("linux");
+            Path logDirectory = root.resolve(".build/native-hosts/" + (linux ? "linux" : "macos"));
+            Path app;
+            if (linux) {
+                try {
+                    Files.createDirectories(logDirectory);
+                    app = Files.createTempDirectory(logDirectory, "dev-vite.");
+                } catch (IOException e) {
+                    throw new CliException(1, "Cannot stage Linux host: " + e.getMessage());
+                }
+                runProcess(root, List.of("bash", root.resolve("bin/vaadin-desktop-build-linux-host").toString(),
+                        app.toString(), runnableJar.toString(), "", module.toString(),
+                        "dev-vite", vite.origin()), developmentEnvironment, true);
+            } else {
+                app = buildMacosHost(root, "flow-ipc", runnableJar, null, capabilityManifest,
+                        capabilityManifestFallbackMode, developmentWebApp, bundleInputs, developmentEnvironment);
+            }
             return launchWithDevelopmentReload(
                     root, module, moduleSelector, app,
                     logDirectory,
@@ -579,8 +601,8 @@ public final class VaadinDesktopCli {
             Map<String, String> environment,
             PrintStream out,
             PrintStream err) throws CliException {
-        Path stagedJar = app.resolve(
-                "Contents/Resources/Sidecar/application.jar");
+        Path stagedJar = app.resolve(Files.isExecutable(app.resolve("launch")) ?
+                "Sidecar/application.jar" : "Contents/Resources/Sidecar/application.jar");
         try (HostProcess host = HostProcess.start(
                 app, logDirectory, environment, out);
              DevelopmentInputWatcher watcher =
@@ -933,9 +955,12 @@ public final class VaadinDesktopCli {
             Path stderr = logDirectory.resolve("host.err.log");
             Path executable = app.resolve(
                     "Contents/MacOS/VaadinDesktopHost");
+            if (Files.isExecutable(app.resolve("launch"))) {
+                executable = app.resolve("launch");
+            }
             if (!Files.isExecutable(executable)) {
                 throw new CliException(1,
-                        "macOS host executable is missing: "
+                        "native host executable is missing: "
                                 + executable);
             }
             try {
@@ -960,7 +985,7 @@ public final class VaadinDesktopCli {
                 process = builder.start();
             } catch (IOException exception) {
                 throw new CliException(1,
-                        "Cannot execute macOS host " + executable + ": "
+                        "Cannot execute native host " + executable + ": "
                                 + exception.getMessage());
             }
             BlockingQueue<HostControlResult> controlResults =
@@ -1014,7 +1039,7 @@ public final class VaadinDesktopCli {
                 }
             } catch (IOException exception) {
                 failure.compareAndSet(null, new CliException(1,
-                        "Cannot capture macOS host stdout: "
+                        "Cannot capture native host stdout: "
                                 + exception.getMessage()));
             } catch (CliException exception) {
                 failure.compareAndSet(null, exception);
@@ -1033,7 +1058,7 @@ public final class VaadinDesktopCli {
                 process.destroy();
                 Thread.currentThread().interrupt();
                 throw new CliException(
-                        130, "macOS host launch interrupted.");
+                        130, "native host launch interrupted.");
             }
         }
 
@@ -1044,7 +1069,7 @@ public final class VaadinDesktopCli {
                 requireStdoutHealthy();
                 if (status != 0) {
                     throw new CliException(status,
-                            "macOS host exited with code " + status
+                            "native host exited with code " + status
                                     + ". See " + stderr);
                 }
                 return status;
@@ -1052,7 +1077,7 @@ public final class VaadinDesktopCli {
                 process.destroy();
                 Thread.currentThread().interrupt();
                 throw new CliException(
-                        130, "macOS host launch interrupted.");
+                        130, "native host launch interrupted.");
             }
         }
 
@@ -1079,7 +1104,7 @@ public final class VaadinDesktopCli {
             } catch (IOException exception) {
                 throw new CliException(1,
                         "Cannot request sidecar " + operation + " from the "
-                                + "macOS host: " + exception.getMessage());
+                                + "native host: " + exception.getMessage());
             }
         }
 
@@ -1136,7 +1161,7 @@ public final class VaadinDesktopCli {
             }
             waitForExit();
             throw new CliException(1,
-                    "macOS host exited before reporting sidecar "
+                    "native host exited before reporting sidecar "
                             + "replacement result " + requestId + ".");
         }
 
@@ -1155,13 +1180,13 @@ public final class VaadinDesktopCli {
                         Duration.ofSeconds(3).toMillis());
                 if (stdoutPump.isAlive()) {
                     throw new CliException(1,
-                            "Timed out draining macOS host stdout.");
+                            "Timed out draining native host stdout.");
                 }
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 throw new CliException(
                         130,
-                        "Interrupted while draining macOS host stdout.");
+                        "Interrupted while draining native host stdout.");
             }
         }
 

@@ -21,7 +21,6 @@ import jakarta.servlet.http.Part;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,6 +29,9 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -40,12 +42,70 @@ public final class OpaqueHttpAdapterSmokeMain {
     public static void main(String[] args) throws Exception {
         verifyRepeatedCookieHeaders();
         verifyOpaqueStaticResource();
+        verifyWindowSessionLifecycle();
         verifyStreamResourceThroughRequestChain();
         verifyDevelopmentProjectConfiguration();
         verifyMultipartParsingAndLifecycle();
         verifyMultipartFailureCleanup();
         verifyCancelledMultipartStopsBeforeUploadHandler();
         System.out.println("Opaque HTTP adapter smoke passed");
+    }
+
+    private static void verifyWindowSessionLifecycle() throws Exception {
+        var service = new DesktopFlowVaadinService("lifecycle-test", true);
+        service.registerRoute("", Div.class);
+        service.initialize();
+        var initialized = new ConcurrentHashMap<String, Integer>();
+        var destroyed = new ConcurrentHashMap<String, Integer>();
+        service.addSessionInitListener(event -> {
+            var session = event.getSession();
+            initialized.merge(session.getSession().getId(), 1, Integer::sum);
+            session.setAttribute("first-request", event.getRequest().getHeader("X-Window"));
+        });
+        service.addSessionDestroyListener(event ->
+                destroyed.merge(event.getSession().getSession().getId(), 1, Integer::sum));
+        var first = DesktopFlowOpaqueHttpSession.open(service, "one");
+        var second = DesktopFlowOpaqueHttpSession.open(service, "two");
+        var unused = DesktopFlowOpaqueHttpSession.open(service, "unused");
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            unused.close();
+            // A worker admitted before window teardown can reach Flow after it.
+            unused.handle("HEAD", "https://app.vatori.invalid/opaque-static-probe.txt",
+                    Map.of(), new byte[0]);
+            var start = new CountDownLatch(1);
+            var requests = List.of(first, first, second).stream().map(window ->
+                    executor.submit(() -> {
+                        start.await();
+                        return window.handle("HEAD", "https://app.vatori.invalid/opaque-static-probe.txt",
+                                Map.of("X-Window", window.sessionId()), new byte[0]).statusCode();
+                    })).toList();
+            start.countDown();
+            for (var request : requests) {
+                if (request.get() != 200) {
+                    throw new IllegalStateException("Window's first request failed");
+                }
+            }
+            for (var window : List.of(first, second)) {
+                var session = window.currentSession();
+                session.lock();
+                try {
+                    if (!window.sessionId().equals(session.getAttribute("first-request"))) {
+                        throw new IllegalStateException("SessionInit lost the window request");
+                    }
+                } finally {
+                    session.unlock();
+                }
+            }
+        } finally {
+            first.close();
+            first.close();
+            second.close();
+            unused.close();
+            service.destroy();
+        }
+        if (!initialized.equals(Map.of("one", 1, "two", 1)) || !initialized.equals(destroyed)) {
+            throw new IllegalStateException("Unexpected session events " + initialized + " / " + destroyed);
+        }
     }
 
     private static void verifyCancelledMultipartStopsBeforeUploadHandler()
@@ -161,8 +221,9 @@ public final class OpaqueHttpAdapterSmokeMain {
                      multipartRegistry(config)) {
             DesktopFlowOpaqueHttpSession opaqueSession =
                     registry.session("multipart-lifecycle-smoke");
+            VaadinSession session = vaadinSession(opaqueSession);
             DesktopVaadinRequest request = DesktopVaadinRequest.http(
-                    vaadinSession(opaqueSession),
+                    (DesktopFlowVaadinService) session.getService(), session.getSession(),
                     body,
                     Map.of("tag", new String[]{"query"}),
                     "/upload",
@@ -251,7 +312,7 @@ public final class OpaqueHttpAdapterSmokeMain {
             VaadinSession session = vaadinSession(
                     registry.session("multipart-failure-smoke"));
             DesktopVaadinRequest cancelled = DesktopVaadinRequest.http(
-                    session,
+                    (DesktopFlowVaadinService) session.getService(), session.getSession(),
                     new FailingInputStream(body, body.length / 2),
                     -1,
                     Map.of(),
@@ -271,7 +332,7 @@ public final class OpaqueHttpAdapterSmokeMain {
             byte[] malformedBody = Arrays.copyOf(
                     body, body.length - closing.length);
             DesktopVaadinRequest malformed = DesktopVaadinRequest.http(
-                    session,
+                    (DesktopFlowVaadinService) session.getService(), session.getSession(),
                     malformedBody,
                     Map.of(),
                     "/upload",
@@ -603,14 +664,12 @@ public final class OpaqueHttpAdapterSmokeMain {
         return -1;
     }
 
-    private static VaadinSession vaadinSession(DesktopFlowOpaqueHttpSession opaqueSession) {
-        try {
-            Field field = DesktopFlowOpaqueHttpSession.class.getDeclaredField("session");
-            field.setAccessible(true);
-            return (VaadinSession) field.get(opaqueSession);
-        } catch (ReflectiveOperationException error) {
-            throw new IllegalStateException("Unable to inspect opaque Vaadin session", error);
+    public static VaadinSession vaadinSession(DesktopFlowOpaqueHttpSession opaqueSession) {
+        if (opaqueSession.currentSession() == null) {
+            opaqueSession.handle("HEAD", "https://app.vatori.invalid/opaque-static-probe.txt",
+                    Map.of(), new byte[0]);
         }
+        return opaqueSession.currentSession();
     }
 
     @Route("")

@@ -5,11 +5,15 @@ import com.vaadin.flow.server.WrappedSession;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 final class DesktopWrappedSession implements WrappedSession {
     private final String id;
     private final long createdAt = System.currentTimeMillis();
     private final Map<String, Object> attributes = new LinkedHashMap<>();
+    final ReentrantLock lock = new ReentrantLock();
+    // Guarded by the same lock that Flow takes when looking up or creating a session.
+    boolean retired;
     private int maxInactiveInterval = -1;
     private boolean valid = true;
 

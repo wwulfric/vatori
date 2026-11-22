@@ -38,6 +38,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static dev.vatori.desktop.flow.transport.OpaqueHttpAdapterSmokeMain.vaadinSession;
+
 public final class FlowIpcScopeSmokeMain {
     private FlowIpcScopeSmokeMain() {
     }
@@ -2160,6 +2162,7 @@ public final class FlowIpcScopeSmokeMain {
                 null);
         try {
             DesktopFlowOpaqueHttpSession first = sessions.session(firstScope);
+            VaadinSession firstSession = vaadinSession(first);
             if (!firstScope.sessionId().equals(first.sessionId())) {
                 throw new IllegalStateException(
                         "First incarnation acquired the wrong session");
@@ -2168,6 +2171,7 @@ public final class FlowIpcScopeSmokeMain {
             sessions.closeWindow(firstScope, () -> {
             });
             DesktopFlowOpaqueHttpSession second = sessions.session(secondScope);
+            VaadinSession secondSession = vaadinSession(second);
             if (!secondScope.sessionId().equals(second.sessionId())) {
                 throw new IllegalStateException(
                         "Second incarnation acquired the wrong session");
@@ -2180,9 +2184,9 @@ public final class FlowIpcScopeSmokeMain {
             DesktopFlowOpaqueHttpSessionRegistry registry =
                     sessionRegistry(sessions);
             if (!thirdScope.sessionId().equals(third.sessionId())
-                    || vaadinSession(first).getState()
+                    || firstSession.getState()
                             != VaadinSessionState.CLOSED
-                    || vaadinSession(second).getState()
+                    || secondSession.getState()
                             != VaadinSessionState.CLOSED
                     || registry.size() != 1
                     || vaadinSession(third).getState()
@@ -2423,19 +2427,6 @@ public final class FlowIpcScopeSmokeMain {
                  "uiId":"main","windowId":"main","route":"",
                  "payload":%s,"error":null,"timestamp":0}
                 """.formatted(type, id, id, payload).trim());
-    }
-
-    private static VaadinSession vaadinSession(
-            DesktopFlowOpaqueHttpSession opaqueSession) {
-        try {
-            Field field = DesktopFlowOpaqueHttpSession.class
-                    .getDeclaredField("session");
-            field.setAccessible(true);
-            return (VaadinSession) field.get(opaqueSession);
-        } catch (ReflectiveOperationException error) {
-            throw new IllegalStateException(
-                    "Unable to inspect opaque Vaadin session", error);
-        }
     }
 
     private static DesktopFlowOpaqueHttpSessionRegistry sessionRegistry(

@@ -2,7 +2,6 @@ package dev.vatori.desktop.flow.transport;
 
 import com.vaadin.flow.server.VaadinRequest;
 import com.vaadin.flow.server.VaadinService;
-import com.vaadin.flow.server.VaadinSession;
 import com.vaadin.flow.server.WrappedSession;
 import dev.vatori.desktop.flow.DesktopFlowMultipartConfig;
 import jakarta.servlet.AsyncContext;
@@ -106,13 +105,14 @@ final class DesktopVaadinRequest
         this.headers.putAll(headers == null ? Map.of() : headers);
     }
 
-    static DesktopVaadinRequest http(VaadinSession session, byte[] bodyBytes,
+    static DesktopVaadinRequest http(DesktopFlowVaadinService service, WrappedSession session,
+                                     byte[] bodyBytes,
                                      Map<String, String[]> parameters, String path,
                                      String queryString, String requestUrl, String method,
                                      String contentType, Map<String, String> headers) {
         return new DesktopVaadinRequest(
-                session.getService(),
-                session.getSession(),
+                service,
+                session,
                 bodyBytes,
                 parameters,
                 Locale.getDefault(),
@@ -122,16 +122,17 @@ final class DesktopVaadinRequest
                 method,
                 contentType,
                 headers,
-                multipartConfig(session));
+                service.multipartConfig());
     }
 
-    static DesktopVaadinRequest http(VaadinSession session, InputStream body, long contentLength,
+    static DesktopVaadinRequest http(DesktopFlowVaadinService service, WrappedSession session,
+                                     InputStream body, long contentLength,
                                      Map<String, String[]> parameters, String path,
                                      String queryString, String requestUrl, String method,
                                      String contentType, Map<String, String> headers) {
         return new DesktopVaadinRequest(
-                session.getService(),
-                session.getSession(),
+                service,
+                session,
                 RequestBody.streaming(body, contentLength),
                 parameters,
                 Locale.getDefault(),
@@ -141,7 +142,7 @@ final class DesktopVaadinRequest
                 method,
                 contentType,
                 headers,
-                multipartConfig(session));
+                service.multipartConfig());
     }
 
     @Override
@@ -707,14 +708,6 @@ final class DesktopVaadinRequest
         if (closed) {
             throw new IllegalStateException("Desktop Flow request is closed");
         }
-    }
-
-    private static DesktopFlowMultipartConfig multipartConfig(
-            VaadinSession session) {
-        if (session.getService() instanceof DesktopFlowVaadinService service) {
-            return service.multipartConfig();
-        }
-        return DesktopFlowMultipartConfig.defaults();
     }
 
     private static Map<String, String[]> copyParameters(

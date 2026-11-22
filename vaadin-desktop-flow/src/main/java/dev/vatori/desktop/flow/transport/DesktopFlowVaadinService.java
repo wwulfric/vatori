@@ -12,6 +12,7 @@ import com.vaadin.flow.server.PwaRegistry;
 import com.vaadin.flow.server.RequestHandler;
 import com.vaadin.flow.server.RouteRegistry;
 import com.vaadin.flow.server.ServiceException;
+import com.vaadin.flow.server.SessionExpiredException;
 import com.vaadin.flow.server.SessionLockCheckStrategy;
 import com.vaadin.flow.server.VaadinContext;
 import com.vaadin.flow.server.VaadinRequest;
@@ -43,7 +44,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.locks.Lock;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -235,13 +235,16 @@ final class DesktopFlowVaadinService extends VaadinService {
 
     @Override
     protected Lock getSessionLock(WrappedSession wrappedSession) {
-        Object lock = wrappedSession.getAttribute("flow-ipc-session-lock");
-        if (lock instanceof Lock existing) {
-            return existing;
+        return ((DesktopWrappedSession) wrappedSession).lock;
+    }
+
+    @Override
+    protected VaadinSession getExistingSession(VaadinRequest request, boolean allowCreation)
+            throws SessionExpiredException {
+        if (((DesktopWrappedSession) request.getWrappedSession()).retired) {
+            throw new SessionExpiredException();
         }
-        ReentrantLock created = new ReentrantLock();
-        wrappedSession.setAttribute("flow-ipc-session-lock", created);
-        return created;
+        return super.getExistingSession(request, allowCreation);
     }
 
     @Override
@@ -249,8 +252,8 @@ final class DesktopFlowVaadinService extends VaadinService {
         return List.of();
     }
 
-    void storeSession(WrappedSession wrappedSession, VaadinSession session) {
-        writeToHttpSession(wrappedSession, session);
+    VaadinSession storedSession(DesktopWrappedSession wrappedSession) {
+        return readFromHttpSession(wrappedSession);
     }
 
     private static DeploymentConfiguration deploymentConfiguration(

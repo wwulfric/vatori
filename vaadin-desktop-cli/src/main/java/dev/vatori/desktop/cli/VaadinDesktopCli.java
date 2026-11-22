@@ -127,10 +127,10 @@ public final class VaadinDesktopCli {
                             bundleInputs, developmentInputs, environment, out, err, workspace);
                 }
 
-                Path webApp = transport.equals("flow-ipc")
-                        ? buildProductionFrontend(root, module, args[1], environment, out) : null;
+                Path productionWebApp = buildProductionFrontend(root, module, args[1], environment, out);
                 workspace.prepared();
                 Path runnableJar = findRunnableJar(module.resolve("target"));
+                Path webApp = transport.equals("flow-ipc") ? productionWebApp : null;
                 Path app = buildMacosHost(root, transport, runnableJar, webApp,
                         capabilityManifest, capabilityManifestFallbackMode, null,
                         bundleInputs, environment);
@@ -227,7 +227,7 @@ public final class VaadinDesktopCli {
                 "-f", module.resolve("pom.xml").toString(),
                 "-DskipTests", "-Dvaadin.productionMode=true",
                 "-Dvaadin.force.production.build=true",
-                "-Dfrontend.ignore.version.checks=true",
+                "-Dfrontend.ignore.version.checks=true", "-Dmaven.jar.forceCreation=true",
                 "-Dvaadin.clean.build.frontend.files=false",
                 "com.vaadin:vaadin-maven-plugin:" + vaadinVersion
                         + ":build-frontend",

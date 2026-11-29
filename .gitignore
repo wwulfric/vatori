@@ -2,6 +2,7 @@ prototypes/**/out/
 *.class
 target/
 node_modules/
+__pycache__/
 .build/
 .m2/
 .idea/

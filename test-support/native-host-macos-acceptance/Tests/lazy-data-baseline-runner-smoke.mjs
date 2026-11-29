@@ -33,6 +33,7 @@ owned_pids`],{encoding:'utf8',env:{...process.env,EXE:'/owned/host',JAR:'/owned/
   executable(join(stubs,'git'),'echo stub-source\n');
   executable(join(stubs,'ps'),'exit "${PS_STATUS:-0}"\n');
   executable(join(stubs,'ditto'),'cp -R "$1" "$2"\n');
+  executable(join(stubs,'cp'),'if [[ "$1" == -cRp ]]; then shift; exec /bin/cp -Rp "$@"; else exec /bin/cp "$@"; fi\n');
   executable(join(stubs,'plutil'),'exit 0\n');
   executable(join(stubs,'codesign'),'exit "${SIGN_STATUS:-0}"\n');
   executable(join(stubs,'open'),`[[ -z "\${VAADIN_DESKTOP_FLOW_IPC_AUTO_NOTIFICATION_OUTCOMES:-}" ]] || exit 97

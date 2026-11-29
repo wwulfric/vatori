@@ -61,7 +61,8 @@ public final class DesktopNotificationResult {
             return withoutIdentifier(Outcome.ERROR, commandResult);
         }
         if (!"notification.show".equals(payload.get("command"))
-                || !"native-user-notifications".equals(payload.get("mode"))
+                || !("native-user-notifications".equals(payload.get("mode"))
+                     || "native-freedesktop-notifications".equals(payload.get("mode")))
                 || !Boolean.valueOf(commandResult.success())
                         .equals(payload.get("success"))
                 || !absentOrFalse(payload, "operationInvalidated")

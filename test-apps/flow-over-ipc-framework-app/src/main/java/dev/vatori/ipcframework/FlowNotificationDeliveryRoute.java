@@ -100,8 +100,8 @@ public final class FlowNotificationDeliveryRoute extends VerticalLayout {
                 && "manifest-allow".equals(payload.get("permissionReason"))
                 && "window:main".equals(payload.get("permissionScope"))
                 && Boolean.TRUE.equals(payload.get("permissionManifestLoaded"))
-                && "$APP/Contents/Resources/desktop-capabilities.json"
-                        .equals(payload.get("permissionManifestPath"))
+                && ("$APP/Contents/Resources/desktop-capabilities.json".equals(payload.get("permissionManifestPath"))
+                    || "$APP/desktop-capabilities.json".equals(payload.get("permissionManifestPath")))
                 && "notification.show".equals(payload.get("permissionManifestCommands"));
     }
 }

@@ -56,7 +56,7 @@ final class StandardFlowIpcRuntime {
                 multipartConfig);
         this.exchanges = new StandardFlowIpcExchanges(output);
         this.messageLoop = new SidecarMessageLoop(output, nativeBridge, defaultScope);
-        registerHandlers();
+        registerHandlers(nativeBridge);
     }
 
     void run() {
@@ -81,7 +81,9 @@ final class StandardFlowIpcRuntime {
         }
     }
 
-    private void registerHandlers() {
+    private void registerHandlers(SidecarNativeBridge nativeBridge) {
+        messageLoop.register("fileDrop", (scope, event, id, correlation) ->
+                nativeBridge.deliverFileDrop(scope, event.payloadMap()));
         messageLoop.register("opaqueHttpRequest", this::handleBufferedRequest);
         messageLoop.register("opaqueHttpStreamOpen", (scope, envelope, id, correlationId) ->
                 exchanges.open(scope, sessions.session(scope), envelope, id, correlationId));

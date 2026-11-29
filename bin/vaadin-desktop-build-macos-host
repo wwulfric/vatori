@@ -14,8 +14,12 @@ MACOS_APPLICATION_RESOURCES="${10:-}"
 CAPABILITY_MANIFEST_FALLBACK_MODE="${11:-manifest-enforced}"
 CAPABILITY_MANIFEST_STAGE_SOURCE="$CAPABILITY_MANIFEST"
 CAPABILITY_MANIFEST_WORK_DIRECTORY=""
+INCOMPLETE_APP=""
 
 cleanup_capability_manifest_work() {
+  if [[ -n "$INCOMPLETE_APP" ]]; then
+    rm -rf -- "$INCOMPLETE_APP"
+  fi
   if [[ -n "$CAPABILITY_MANIFEST_WORK_DIRECTORY" \
       && -d "$CAPABILITY_MANIFEST_WORK_DIRECTORY" ]]; then
     rm -rf -- "$CAPABILITY_MANIFEST_WORK_DIRECTORY"
@@ -143,7 +147,12 @@ if [[ -n "$CAPABILITY_MANIFEST" ]]; then
   fi
 fi
 
-HOST_BUILD="$ROOT/.build/native-hosts/macos"
+if [[ -n "${12:-}" ]]; then
+  HOST_BUILD="${12}"
+else
+  mkdir -p "$ROOT/.build/native-hosts/macos"
+  HOST_BUILD=$(mktemp -d "$ROOT/.build/native-hosts/macos/bundle.XXXXXX")
+fi
 HOST_APP="$HOST_BUILD/VaadinDesktopHost.app"
 HOST_CONTENTS="$HOST_APP/Contents"
 HOST_MACOS="$HOST_CONTENTS/MacOS"
@@ -152,7 +161,8 @@ HOST_EXE="$HOST_MACOS/VaadinDesktopHost"
 MODULE_CACHE="$ROOT/.build/clang-module-cache"
 SOURCE_ROOT="$ROOT/native-hosts/macos"
 
-rm -rf "$HOST_APP"
+mkdir "$HOST_APP"
+INCOMPLETE_APP="$HOST_APP"
 mkdir -p "$HOST_MACOS" "$HOST_RESOURCES/Sidecar" "$MODULE_CACHE"
 cp "$APPLICATION_JAR" "$HOST_RESOURCES/Sidecar/application.jar"
 cp "$HOST_ICON_SOURCE" "$HOST_RESOURCES/AppIcon.icns"
@@ -265,4 +275,5 @@ if command -v codesign >/dev/null 2>&1; then
   codesign --force --sign - "$HOST_APP" >/dev/null 2>&1 || true
 fi
 
+INCOMPLETE_APP=""
 echo "Built macOS host: $HOST_APP"

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+dir=$(cd "$(dirname "$0")" && pwd)
+private=$(mktemp -d)
+trap 'rm -rf -- "$private"' EXIT
+mkdir -p "$private"/{data,config,cache}
+mkdir -m 700 "$private/runtime"
+native() {
+    env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$private/runtime" XDG_DATA_HOME="$private/data" \
+        XDG_CONFIG_HOME="$private/config" XDG_CACHE_HOME="$private/cache" \
+        GDK_BACKEND=x11 GIO_USE_VFS=local GTK_A11Y=none GDK_DEBUG=no-portals PYTHONDONTWRITEBYTECODE=1 \
+        xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- \
+        timeout --kill-after=8s 90s uv run --no-project --python /usr/bin/python3 python "$dir/native_smoke.py" "$@"
+}
+native "$1" edit
+drop_check=${3:-}
+if [[ ${VATORI_LINUX_REQUIRE_FILE_DROP:-0} == 1 ]]; then drop_check=--require-file-drop; fi
+native "$2" upload "$drop_check"
+cp -R --reflink=auto "$2" "$private/notifications"
+cp "$dir/../native-host-macos-acceptance/Fixtures/notification-delivery-capabilities.json" \
+    "$private/notifications/desktop-capabilities.json"
+native "$private/notifications" notifications

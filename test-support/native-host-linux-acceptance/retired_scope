@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+framework=${1:?staged framework host}
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+fixture="$root/test-support/native-host-macos-acceptance/Fixtures/RetiredScopeProductionHostSidecar.java"
+mkdir -p "$work/classes" "$work/host/Sidecar"
+cp -R "$framework"/{*.py,*Bridge.js,Application,FlowWebApp,desktop-capabilities.json,VatoriHost.json} "$work/host/"
+javac --release 21 -d "$work/classes" "$fixture"
+jar cfe "$work/host/Sidecar/application.jar" RetiredScopeProductionHostSidecar -C "$work/classes" .
+runtime=(uv run --no-project --python /usr/bin/python3 python)
+"${runtime[@]}" - "$work/host/VatoriHost.json" <<'PY'
+import json, sys
+from pathlib import Path
+manifest = Path(sys.argv[1])
+sys.path.insert(0, str(manifest.parent))
+from host import Host, scope_identity
+
+# Incomplete or mismatched tuples sharing a public label cannot impersonate a retired owner.
+host = Host.__new__(Host)
+host.windows, host.retired_scopes, host.transport = {}, set(), "flow-ipc"
+replies = []
+host.send = replies.append
+scope = {"windowId": "reopened", "uiId": "reopened", "sessionId": "generation-1"}
+for i in range(65):
+    host.retired_scopes.add(scope_identity(dict(scope, sessionId=f"generation-{i}")))
+frame = dict(scope, type="command", version=1, id="late", payload={"command": "window.setTitle"})
+for field in scope:
+    host.receive({key: value for key, value in frame.items() if key != field})
+    host.receive(dict(frame, **{field: "unrelated"}))
+for kind in ("opaqueHttpResponse", "opaqueHttpStreamResponseChunk", "opaquePush", "opaquePushConnected"):
+    host.receive(dict(frame, type=kind))
+assert not replies
+host.receive(frame)
+assert len(replies) == 1 and replies[0]["correlationId"] == "late"
+assert scope_identity(replies[0]) == scope_identity(scope)
+
+config = json.loads(manifest.read_text())
+config["recovery"]["restartLimit"] = 0
+manifest.write_text(json.dumps(config))
+PY
+export VATORI_RETIRED_SCOPE_PRODUCTION_HOST_PID_FILE="$work/sidecar.pid"
+if ! timeout --kill-after=8s 65s "${runtime[@]}" "$work/host/host.py" > "$work/host.log" 2>&1 ||
+        ! rg -q '^RETIRED_SCOPE_PRODUCTION_HOST_PASS' "$work/host.log"; then
+    cat "$work/host.log" >&2
+    exit 1
+fi
+echo "Linux closed-window rejection, transport drops and reopened window isolation passed"

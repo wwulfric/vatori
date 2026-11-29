@@ -1006,6 +1006,7 @@ final class FlowIpcSidecarController {
                     injectionTime: .atDocumentStart,
                     forMainFrameOnly: true))
             var request = URLRequest(url: context.reloadURL)
+            request.mainDocumentURL = context.reloadURL
             request.cachePolicy = .reloadIgnoringLocalCacheData
             context.webView.load(request)
         }

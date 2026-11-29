@@ -555,6 +555,9 @@ public class FlowOverIpcFrameworkView extends VerticalLayout {
                                 FlowExternalFileDropRoute.class)));
         openFlowExternalFileDrop.setId(
                 "framework-flow-external-file-drop-open-route");
+        Button openNativeFileDrop = new Button("Open native file drop route", event ->
+                event.getSource().getUI().orElseThrow().navigate(FlowNativeFileDropRoute.class));
+        openNativeFileDrop.setId("framework-native-file-drop-open-route");
 
         BigDecimalField budget = new BigDecimalField("Budget");
         budget.setId("framework-budget");
@@ -3040,6 +3043,7 @@ public class FlowOverIpcFrameworkView extends VerticalLayout {
                 openFlowLocalizedNumberValidation,
                 openFlowNativeEdit,
                 openFlowExternalFileDrop,
+                openNativeFileDrop,
                 budget, expedited,
                 auditChannels, checkboxGroupServerUpdate, checkboxGroupStatus,
                 priority, reviewer, dueDate, decision, caseTitle,

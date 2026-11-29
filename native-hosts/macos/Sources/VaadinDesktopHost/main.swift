@@ -435,7 +435,9 @@ final class WebViewHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         windowsById[scope.windowId] = context
         windowIdByWebView[ObjectIdentifier(webView)] = scope.windowId
 
-        webView.load(URLRequest(url: reloadURL))
+        var request = URLRequest(url: reloadURL)
+        request.mainDocumentURL = reloadURL
+        webView.load(request)
         trace("recv", "window.ready", [
             "label": scope.windowId,
             "windowId": scope.windowId,

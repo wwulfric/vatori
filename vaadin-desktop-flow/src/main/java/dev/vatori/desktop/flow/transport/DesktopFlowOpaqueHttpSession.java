@@ -6,7 +6,6 @@ import com.vaadin.flow.internal.CurrentInstance;
 import com.vaadin.flow.server.ServiceException;
 import com.vaadin.flow.server.VaadinSession;
 import com.vaadin.flow.server.VaadinSessionState;
-import com.vaadin.flow.server.WrappedSession;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -27,13 +27,13 @@ import java.util.function.Consumer;
  */
 public final class DesktopFlowOpaqueHttpSession {
     private final DesktopFlowVaadinService service;
-    private final VaadinSession session;
+    private final DesktopWrappedSession wrappedSession;
 
     private DesktopFlowOpaqueHttpSession(
             DesktopFlowVaadinService service,
-            VaadinSession session) {
+            DesktopWrappedSession wrappedSession) {
         this.service = service;
-        this.session = session;
+        this.wrappedSession = wrappedSession;
     }
 
     public static DesktopFlowOpaqueHttpSession create(
@@ -57,18 +57,37 @@ public final class DesktopFlowOpaqueHttpSession {
             String sessionId) {
         Objects.requireNonNull(service, "service");
 
-        WrappedSession wrappedSession = new DesktopWrappedSession(sessionId);
-        VaadinSession session = new VaadinSession(service);
-        session.refreshTransients(wrappedSession, service);
-        service.storeSession(wrappedSession, session);
-        return new DesktopFlowOpaqueHttpSession(service, session);
+        return new DesktopFlowOpaqueHttpSession(service, new DesktopWrappedSession(sessionId));
     }
 
     public String sessionId() {
-        return session.getSession().getId();
+        return wrappedSession.getId();
+    }
+
+    VaadinSession currentSession() {
+        wrappedSession.lock.lock();
+        try {
+            return service.storedSession(wrappedSession);
+        } finally {
+            wrappedSession.lock.unlock();
+        }
     }
 
     public void close() {
+        VaadinSession session;
+        wrappedSession.lock.lock();
+        try {
+            if (wrappedSession.retired) {
+                return;
+            }
+            wrappedSession.retired = true;
+            session = service.storedSession(wrappedSession);
+        } finally {
+            wrappedSession.lock.unlock();
+        }
+        if (session == null) {
+            return;
+        }
         session.lock();
         try {
             if (session.getState() == VaadinSessionState.CLOSED) {
@@ -93,7 +112,7 @@ public final class DesktopFlowOpaqueHttpSession {
     }
 
     public void validatePush(int uiId, String pushId) {
-        runWithPushConnection(uiId, connection -> {
+        runWithPushConnection(uiId, (session, connection) -> {
             if (!Objects.equals(session.getPushId(), pushId)) {
                 throw new SecurityException("Invalid Flow push id");
             }
@@ -102,7 +121,7 @@ public final class DesktopFlowOpaqueHttpSession {
 
     public void connectPush(int uiId, String connectionId, int lastSeenServerSyncId) {
         runWithPushConnection(uiId,
-                connection -> connection.connect(connectionId, lastSeenServerSyncId));
+                (session, connection) -> connection.connect(connectionId, lastSeenServerSyncId));
     }
 
     public void disconnectPush(int uiId, String connectionId, String pushId) {
@@ -129,7 +148,7 @@ public final class DesktopFlowOpaqueHttpSession {
             String connectionId,
             String pushId,
             Consumer<DesktopIpcPushConnection> action) {
-        runWithPushConnection(uiId, connection -> {
+        runWithPushConnection(uiId, (session, connection) -> {
             if (!Objects.equals(session.getPushId(), pushId)) {
                 throw new SecurityException("Invalid Flow push id");
             }
@@ -142,8 +161,12 @@ public final class DesktopFlowOpaqueHttpSession {
 
     private void runWithPushConnection(
             int uiId,
-            Consumer<DesktopIpcPushConnection> action) {
+            BiConsumer<VaadinSession, DesktopIpcPushConnection> action) {
         Map<Class<?>, CurrentInstance> previousInstances = null;
+        VaadinSession session = currentSession();
+        if (session == null) {
+            throw new IllegalArgumentException("Unknown Flow UI id " + uiId);
+        }
         session.lock();
         try {
             UI ui = session.getUIById(uiId);
@@ -155,7 +178,7 @@ public final class DesktopFlowOpaqueHttpSession {
                 throw new IllegalStateException("Desktop IPC push is not enabled for UI " + uiId);
             }
             previousInstances = CurrentInstance.setCurrent(ui);
-            action.accept(connection);
+            action.accept(session, connection);
         } finally {
             session.unlock();
             if (previousInstances != null) {
@@ -178,7 +201,7 @@ public final class DesktopFlowOpaqueHttpSession {
         String requestUrl = uri.getScheme() + "://" + uri.getRawAuthority() + path;
         String contentType = header(headers, "Content-Type");
         DesktopVaadinRequest request = DesktopVaadinRequest.http(
-                session,
+                service, wrappedSession,
                 body,
                 parameters,
                 path,
@@ -229,7 +252,7 @@ public final class DesktopFlowOpaqueHttpSession {
         String requestUrl = uri.getScheme() + "://" + uri.getRawAuthority() + path;
         String contentType = header(headers, "Content-Type");
         DesktopVaadinRequest request = DesktopVaadinRequest.http(
-                session,
+                service, wrappedSession,
                 Objects.requireNonNull(body, "body"),
                 contentLength,
                 parameters,

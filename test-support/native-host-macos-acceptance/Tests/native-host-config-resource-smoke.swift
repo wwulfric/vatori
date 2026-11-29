@@ -11,6 +11,7 @@ struct ConfigSmokeObserver: HostRuntimeObserver {
     func configure(environment: [String: String]) {}
 }
 func makeHostRuntimeObserver() -> any HostRuntimeObserver { ConfigSmokeObserver() }
+func trace(_ direction: String, _ type: String, _ payload: [String: Any]) {}
 
 @main
 struct HostConfigResourceSmoke {
@@ -112,6 +113,19 @@ struct HostConfigResourceSmoke {
         let candidateWeb = root.appendingPathComponent("candidate-web")
         try fm.createDirectory(at: candidateWeb, withIntermediateDirectories: false)
         try Data("inert HTML".utf8).write(to: candidateWeb.appendingPathComponent("index.html"))
+        let dotted = URL(string: "vatori-app://app/releases/1.2")!
+        var document = URLRequest(url: dotted)
+        document.mainDocumentURL = dotted
+        let webRoot = candidateWeb.resolvingSymlinksInPath()
+        precondition(FlowIpcWebAppSchemeHandler.packagedFile(for: document, rootURL: webRoot)
+            == webRoot.appendingPathComponent("index.html"))
+        for name in ["missing-script", "missing-script.js"] {
+            var asset = URLRequest(url: URL(string: "vatori-app://app/" + name)!)
+            asset.mainDocumentURL = dotted
+            precondition(FlowIpcWebAppSchemeHandler.packagedFile(for: asset, rootURL: webRoot) == nil)
+            asset.mainDocumentURL = nil
+            precondition(FlowIpcWebAppSchemeHandler.packagedFile(for: asset, rootURL: webRoot) == nil)
+        }
         let candidate: [String: Any] = ["sidecarJar": "app.jar", "webApp": "candidate-web",
                                        "applicationResources": "webapp"]
         var catalog = base; catalog["runtimeCandidates"] = ["next": candidate]

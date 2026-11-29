@@ -35,8 +35,10 @@ umask 077
 mkdir -p "$BUILD_ROOT"
 : > "$HOST_LOG"
 : > "$HOST_ERR_LOG"
-VAADIN_DESKTOP_MAVEN_OFFLINE="${VAADIN_DESKTOP_MAVEN_OFFLINE:-1}" \
-  bash "$ROOT/bin/vaadin-desktop" package test-apps/flow-over-ipc-framework-app
+PACKAGED_APP=$(VAADIN_DESKTOP_MAVEN_OFFLINE="${VAADIN_DESKTOP_MAVEN_OFFLINE:-1}" \
+  bash "$ROOT/bin/vaadin-desktop" package test-apps/flow-over-ipc-framework-app \
+  | tee /dev/stderr | sed -n 's/^macOS app: //p')
+[[ -d "$PACKAGED_APP" ]]
 
 WORK="$(mktemp -d "$BUILD_ROOT/host-ready-timeout.XXXXXX")"
 HOST_APP="$WORK/VaadinDesktopHost.app"
@@ -119,7 +121,7 @@ STATE="$(mktemp -d "$WORK/vatori-ready-timeout.XXXXXX")"
 FIXTURE_CLASSES="$WORK/fixture-classes"
 mkdir "$FIXTURE_CLASSES"
 "$JAVA_HOME/bin/javac" --release 21 -d "$FIXTURE_CLASSES" "$ACCEPTANCE_ROOT/Fixtures/NeverReadySidecar.java"
-ditto "$BUILD_ROOT/VaadinDesktopHost.app" "$HOST_APP"
+ditto "$PACKAGED_APP" "$HOST_APP"
 "$JAVA_HOME/bin/jar" cfe "$SIDECAR_JAR" NeverReadySidecar -C "$FIXTURE_CLASSES" .
 plutil -replace CFBundleIdentifier -string \
   "dev.vatori.desktop.acceptance.readytimeout.$(uuidgen | tr '[:upper:]' '[:lower:]')" \

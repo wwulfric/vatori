@@ -106,7 +106,7 @@ final class FlowIpcWebAppSchemeHandler: NSObject, WKURLSchemeHandler {
         requestURL: URL,
         rootURL: URL
     ) {
-        guard let fileURL = fileURL(for: requestURL, rootURL: rootURL) else {
+        guard let fileURL = Self.packagedFile(for: urlSchemeTask.request, rootURL: rootURL) else {
             fail(urlSchemeTask, code: 404, message: "packaged web app resource not found")
             return
         }
@@ -256,7 +256,8 @@ final class FlowIpcWebAppSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    private func fileURL(for requestURL: URL, rootURL: URL) -> URL? {
+    static func packagedFile(for request: URLRequest, rootURL: URL) -> URL? {
+        guard let requestURL = request.url else { return nil }
         let decodedPath = requestURL.path.removingPercentEncoding ?? requestURL.path
         let relativePath = decodedPath == "/" || decodedPath.isEmpty
             ? "index.html"
@@ -276,12 +277,20 @@ final class FlowIpcWebAppSchemeHandler: NSObject, WKURLSchemeHandler {
         var isDirectory: ObjCBool = false
         if !FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory)
                 || isDirectory.boolValue {
-            guard candidate.pathExtension.isEmpty else {
-                return nil
-            }
+            guard isPackagedDocument(request, url: requestURL) else { return nil }
             return rootURL.appendingPathComponent("index.html")
         }
         return candidate
+    }
+
+    private static func isPackagedDocument(_ request: URLRequest, url: URL) -> Bool {
+        if let destination = request.value(forHTTPHeaderField: "Sec-Fetch-Dest") {
+            return destination == "document"
+        }
+        if let mainURL = request.mainDocumentURL {
+            return mainURL == url
+        }
+        return request.value(forHTTPHeaderField: "Accept")?.contains("text/html") == true
     }
 
     private func developmentURL(

@@ -21,7 +21,7 @@ vatori 是一个 Vaadin 桌面端开发框架。应用开发者继续使用 Java
 
 - JDK 21+
 - Maven 3.9+
-- 带 Swift toolchain 的 macOS
+- macOS 需要 Swift toolchain。Linux 需要 GTK 4、WebKitGTK 6.0、系统 PyGObject 和 uv
 
 ```bash
 bash bin/vaadin-desktop dev examples/counter-app
@@ -100,6 +100,7 @@ bash bin/verify-smoke
 - `vaadin-desktop-flow`：纯 Vaadin sidecar runtime 和 transport adapter。
 - `vaadin-desktop-spring-boot`：可选 Spring DI 和 compatibility HTTP adapter。
 - `native-hosts/macos`：production AppKit/WKWebView host。
+- `native-hosts/linux`：GTK 4/WebKitGTK host。
 - `examples`：可读的开发者应用。
 - `test-apps`：确定性的验证应用。
 - `test-support`：仅供仓库验收使用的自动化和 inspector。

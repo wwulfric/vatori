@@ -193,8 +193,10 @@ public final class RetiredScopeProductionHostSidecar {
                 require("Retired scope production host C live"
                                 .equals(string(payload, "title")),
                         "live C title payload mismatch: " + payload);
-                require("native-appkit".equals(string(payload, "mode")),
-                        "live C title did not use AppKit: " + payload);
+                String nativeMode = "Linux".equals(System.getProperty("os.name"))
+                        ? "native-gtk" : "native-appkit";
+                require(nativeMode.equals(string(payload, "mode")),
+                        "live C title did not use " + nativeMode + ": " + payload);
                 require("manifest-enforced".equals(string(payload, "permissionMode")),
                         "live C title permission mode mismatch: " + payload);
                 require("allowed".equals(string(payload, "permissionDecision")),

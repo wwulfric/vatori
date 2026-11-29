@@ -1,0 +1,55 @@
+"""Stage the freedesktop launcher and its application icon in a Linux package."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+import xml.etree.ElementTree as ET
+
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, GLib
+
+
+bundle, module, default_icon = map(Path, sys.argv[1:])
+pom_path = module / "pom.xml"
+pom = ET.parse(pom_path).getroot() if pom_path.is_file() else ET.Element("project")
+artifact = pom.findtext("{*}artifactId") or module.name
+group = pom.findtext("{*}groupId") or pom.findtext("{*}parent/{*}groupId") or "dev.vatori"
+name = pom.findtext("{*}name") or artifact
+app_id = f"{group}.{artifact}".replace("-", "_")
+if len(app_id) > 240 or not re.fullmatch(r"(?:[A-Za-z_][A-Za-z0-9_]*\.)+[A-Za-z_][A-Za-z0-9_]*", app_id):
+    app_id = "dev.vatori.app_" + hashlib.sha256(f"{group}:{artifact}".encode()).hexdigest()[:24]
+
+custom = module / "src/main/desktop/linux/AppIcon.png"
+icon = default_icon
+if custom.exists() or custom.is_symlink():
+    if not custom.is_file() or custom.resolve() != module.resolve() / custom.relative_to(module):
+        sys.exit("Linux AppIcon.png must be a regular file inside the module")
+    icon = custom
+image_format, width, height = GdkPixbuf.Pixbuf.get_file_info(str(icon))
+if not image_format or image_format.get_name() != "png" or (width, height) != (256, 256):
+    sys.exit("Linux application icon must be a 256x256 PNG")
+GdkPixbuf.Pixbuf.new_from_file(str(icon))  # Reject truncated image data before staging.
+(bundle / "icons").mkdir()
+shutil.copyfile(icon, bundle / "icons" / f"{app_id}.png")
+
+# %k is a separate desktop-entry argument. Bundle paths are never shell source.
+script = 'exec "$(dirname -- "$(realpath -- "$1")")/launch"'
+quoted = re.sub(r'(["`$\\])', r'\\\1', script)
+entry = GLib.KeyFile()
+for key, value in {
+    "Type": "Application", "Name": " ".join(name.split()) or artifact,
+    "Exec": f'/bin/sh -c "{quoted}" sh %k', "Icon": app_id, "Terminal": "false",
+    "Categories": "Utility;", "StartupWMClass": app_id,
+}.items():
+    entry.set_string("Desktop Entry", key, value)
+desktop = bundle / f"{app_id}.desktop"
+desktop.write_text(entry.to_data()[0], encoding="utf-8")
+desktop.chmod(0o755)
+
+manifest = bundle / "VatoriHost.json"
+config = json.loads(manifest.read_text())
+config["desktopId"] = app_id
+manifest.write_text(json.dumps(config) + "\n")

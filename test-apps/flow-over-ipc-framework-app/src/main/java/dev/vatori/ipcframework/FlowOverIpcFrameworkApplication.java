@@ -67,6 +67,7 @@ public class FlowOverIpcFrameworkApplication {
                                 FlowLocalizedNumberValidationRoute.class,
                                 FlowNativeEditRoute.class,
                                 FlowExternalFileDropRoute.class,
+                                FlowNativeFileDropRoute.class,
                                 FlowLazyGridSelectionRoute.class,
                                 FlowLazyDataBaselineRoute.class,
                                 FlowLazyMultiSelectComboBoxRoute.class,

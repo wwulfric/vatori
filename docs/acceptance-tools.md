@@ -62,13 +62,57 @@ before a complete baseline run can be claimed. Per-operation semantics must
 distinguish cancellation from revocation, fresh-request retry from resume, and
 transient grants from persistent/transactional authorization.
 
-## Non-Window Suite
+## Smoke suite
 
 ```bash
 bash bin/verify-smoke
 ```
 
-The script currently covers:
+The shared Java, JavaScript and trace checks run on both platforms. Darwin also
+runs the Swift/AppKit host checks. On Linux the suite uses the active display
+or starts an Xvfb session. Install WebKitGTK 6.0, PyGObject, uv, Xvfb
+(with xvfb-run), libXtst, Sway with its X11 backend, swaymsg and dbus-run-session
+(see `docs/native-host.md`). Its
+Linux host regression can be run independently:
+
+```bash
+bash test-support/native-host-linux-acceptance/run
+```
+
+The Linux runner builds temporary bundles for the counter, Flow IPC and
+Spring compatibility fixtures. It checks the rendered count and GTK title,
+permission denial, route navigation, background push, secondary-window scope,
+last-window shutdown and Spring loopback interaction. Separate subprocesses
+exercise resource validation, startup failure, sidecar recovery and replacement.
+The initial navigation regression loads a real counter window, then holds the
+main resource pending in a second run. It checks successful completion in the
+first run and a scoped timeout, failed host status and clean Java exit in the second.
+The suite parses real Linux host stdout from those runs and from the crash,
+replacement and rollback scenario. It checks event order, process ownership,
+cleanup outcomes and rejection of sensitive fields by the compact trace writer.
+File chooser, native editing and clipboard checks use an isolated X display.
+The notification check uses a private session bus. The public CLI checks
+relocate a packaged counter and edit frontend and Java sources in a disposable
+reactor. The Grid profile reuses the macOS browser probe and its independent
+50-snapshot verifier. Missing GUI dependencies fail the gate.
+
+Linux package checks require `desktop-file-validate` (desktop-file-utils).
+They verify custom and default icons, then install a relocated counter in a
+temporary XDG data directory, look up its entry and themed icon, launch the
+real application through GIO, and confirm WebKit navigation and clean shutdown.
+
+The native file import regression drags from a separate GTK process into a
+registered Flow window. It runs on X11 and on native Wayland clients under a
+private Sway compositor. Xvfb provides the compositor's input seat and output
+surface. XWayland is disabled for this check.
+
+The browser Upload drag probe uses a second GTK process and a real X pointer.
+On WebKitGTK versions that deliver an empty file list, it reports
+`UNSUPPORTED`. To require this capability for a release, run
+`VATORI_LINUX_REQUIRE_FILE_DROP=1 bash bin/verify-smoke`. The separate file
+chooser upload check requires the Java handler to receive the expected bytes.
+
+The suite also covers:
 
 - repository hygiene and trace-inspector contracts;
 - opaque request-handler integration and StreamResource behavior;

@@ -1,5 +1,9 @@
 package dev.vatori.desktop;
 
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+
 public interface NativeBridge {
     DesktopCommandResult invoke(DesktopCommand command);
 
@@ -13,5 +17,13 @@ public interface NativeBridge {
      */
     default NativeBridge captureCapabilityContext() {
         return this;
+    }
+
+    /**
+     * Registers a window-scoped native file drop receiver. Check the supplied lifetime
+     * after acquiring the UI lock. Returns the action to remove the subscription.
+     */
+    default Runnable subscribeFileDrops(BiConsumer<List<DesktopFileReadGrant>, BooleanSupplier> receiver) {
+        throw new IllegalStateException("This native bridge does not support file drops");
     }
 }

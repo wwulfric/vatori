@@ -47,7 +47,7 @@ APPLICATION_JAR="$WORK/application.jar"
 WEBAPP_ROOT="$WORK/webapp"
 APPLICATION_ICON="$PROBE_ROOT/assets/brand/vatori-icon.icns"
 EXPLICIT_MANIFEST="$WORK/desktop-capabilities.json"
-STAGED_RESOURCES="$PROBE_ROOT/.build/native-hosts/macos/VaadinDesktopHost.app/Contents/Resources"
+STAGED_RESOURCES="$WORK/previous-build/VaadinDesktopHost.app/Contents/Resources"
 STAGED_MANIFEST="$STAGED_RESOURCES/desktop-capabilities.json"
 PRESERVATION_MARKER="$STAGED_RESOURCES/policy-preservation.marker"
 EXPECTED_STAGED_MANIFEST="$WORK/expected-staged-manifest.json"
@@ -153,7 +153,7 @@ probe_rejected_permission_mode() {
   bash "$BUILDER" \
     "$PROBE_ROOT" flow-ipc "$APPLICATION_JAR" "$WEBAPP_ROOT" \
     "$EXPLICIT_MANIFEST" "" "" "$APPLICATION_ICON" "" "" \
-    manifest-enforced > "$probe_stdout" 2> "$probe_stderr"
+    manifest-enforced "$WORK/previous-build" > "$probe_stdout" 2> "$probe_stderr"
   status=$?
   set -e
   printf '%s\n' "$status" > "$WORK/$permission_mode.exit-status.txt"
@@ -183,7 +183,8 @@ echo "Capability package-policy build-time rejection probes passed."
 if [[ -z "$PREPARED_APP" ]]; then
   VAADIN_DESKTOP_MAVEN_OFFLINE=1 bash "$ROOT/bin/vaadin-desktop" package \
     test-apps/flow-over-ipc-framework-app > "$WORK/package.log" 2>&1
-  PREPARED_APP="$ROOT/.build/native-hosts/macos/VaadinDesktopHost.app"
+  PREPARED_APP=$(sed -n 's/^macOS app: //p' "$WORK/package.log")
+  [[ -d "$PREPARED_APP" ]]
 fi
 printf '%s\n' "$PREPARED_APP" > "$WORK/prepared-assets-origin.txt"
 # Reuse only the standard app assets, never an acceptance host executable.
@@ -191,10 +192,11 @@ printf '%s\n' "$PREPARED_APP" > "$WORK/prepared-assets-origin.txt"
 mkdir -p "$PROBE_ROOT/native-hosts"
 ditto "$ROOT/native-hosts/macos" "$PROBE_ROOT/native-hosts/macos"
 INPUT_RESOURCES="$PREPARED_APP/Contents/Resources"
+mkdir -p "$(dirname "$PACKAGED_APP")"
 bash "$BUILDER" "$PROBE_ROOT" flow-ipc \
   "$INPUT_RESOURCES/Sidecar/application.jar" "$INPUT_RESOURCES/FlowWebApp" \
   "$INPUT_RESOURCES/desktop-capabilities.json" "" "" \
-  "$INPUT_RESOURCES/AppIcon.icns" "" "" manifest-enforced > "$WORK/build-host.log" 2>&1
+  "$INPUT_RESOURCES/AppIcon.icns" "" "" manifest-enforced "$(dirname "$PACKAGED_APP")" > "$WORK/build-host.log" 2>&1
 shasum -a 256 -c "$WORK/source-sha256.txt" > "$WORK/source-check.log"
 (cd "$WORK"; find product-root/.build/native-hosts/macos/VaadinDesktopHost.app -type f \
   -exec shasum -a 256 {} + > bundle-sha256.txt)

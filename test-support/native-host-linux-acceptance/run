@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+if [[ -z ${WAYLAND_DISPLAY:-} && -z ${DISPLAY:-} ]]; then
+    exec xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- env GDK_BACKEND=x11 \
+        bash "$root/test-support/native-host-linux-acceptance/run"
+fi
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+maven=(mvn -B -q -o "-Dmaven.repo.local=${MAVEN_REPO:-$root/.m2/repository}" -DskipTests)
+"${maven[@]}" -pl vaadin-desktop-flow -am install
+runtime=(uv run --no-project --python /usr/bin/python3 python)
+version=$("${runtime[@]}" -c 'import xml.etree.ElementTree as ET; print(ET.parse("pom.xml").findtext(".//{*}properties/{*}vaadin.version"))')
+shopt -s nullglob
+stage() {
+    local source=$1 name=${1##*/} app=$2 module="$work/${1##*/}" mode=${3:-dev}
+    local -a jars
+    mkdir "$module" "$app"
+    cp -R "$source"/{pom.xml,src} "$module/"
+    if [[ -f "$source/desktop-capabilities.json" ]]; then cp "$source/desktop-capabilities.json" "$module/"; fi
+    "${maven[@]}" -f "$module/pom.xml" -Dvaadin.productionMode=true \
+        -Dvaadin.force.production.build=true -Dfrontend.ignore.version.checks=true \
+        compile "com.vaadin:vaadin-maven-plugin:$version:build-frontend" package
+    jars=("$module"/target/"$name"-*.jar)
+    [[ ${#jars[@]} == 1 ]] || { echo "Expected one $name jar" >&2; return 1; }
+    bash bin/vaadin-desktop-build-linux-host "$app" "${jars[0]}" \
+        "$module/target/classes/META-INF/VAADIN/webapp" "$module" "$mode"
+}
+stage examples/counter-app "$work/counter"
+stage test-apps/flow-over-ipc-smoke-app "$work/push"
+"${maven[@]}" -pl vaadin-desktop-spring-boot -am install
+stage test-apps/vaadin-desktop-smoke-app "$work/compat" dev-compat
+"${maven[@]}" -pl test-apps/flow-over-ipc-framework-shared,test-apps/flow-over-ipc-frontend-addon -am install
+stage test-apps/flow-over-ipc-framework-app "$work/framework"
+cd "$work"
+export PYTHONDONTWRITEBYTECODE=1
+"${runtime[@]}" "$root/test-support/native-host-linux-acceptance/builder.py" "$work/counter"
+"${runtime[@]}" "$root/test-support/native-host-linux-acceptance/smoke.py" "$work/counter"
+timeout --kill-after=8s 45s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/smoke.py" "$work/push" push
+timeout --kill-after=8s 90s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/smoke.py" "$work/compat" compat
+bash "$root/test-support/native-host-linux-acceptance/native-smoke" "$work/push" "$work/framework"
+bash "$root/test-support/native-host-linux-acceptance/native-file-drop" "$work/framework"
+bash "$root/test-support/native-host-linux-acceptance/native-file-drop-wayland" "$work/framework"
+timeout --kill-after=8s 75s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/recovery.py" "$work/counter" | tee "$work/recovery.log"
+timeout --kill-after=8s 60s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/recovery_contract.py" "$work/counter"
+timeout --kill-after=8s 65s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/recovery_windows.py" "$work/push"
+bash "$root/test-support/native-host-linux-acceptance/retired_scope" "$work/framework"
+isolated() {
+    xvfb-run -a dbus-run-session -- env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GTK_A11Y=none \
+        GDK_DEBUG=no-portals GSETTINGS_BACKEND=memory GIO_USE_VFS=local timeout --kill-after=8s "$1" \
+        "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/$2" "$3"
+}
+isolated 60s files_smoke.py "$work/counter"
+isolated 60s initial_navigation.py "$work/counter" | tee "$work/navigation.log"
+"${runtime[@]}" "$root/test-support/native-host-linux-acceptance/host_trace_check.py" "$work/counter" "$work/recovery.log" "$work/navigation.log"
+isolated 45s file_drop_contract.py "$work/counter"
+isolated 120s files_ipc.py "$work/framework"
+isolated 45s shutdown_cleanup.py "$work/counter"
+"${runtime[@]}" "$root/test-support/native-host-linux-acceptance/cli.py"
+timeout --kill-after=8s 600s "${runtime[@]}" "$root/test-support/native-host-linux-acceptance/lazy_grid.py" "$work/framework"

@@ -20,6 +20,13 @@ public final class VaadinDesktopCliSmokeMain {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[0].equals("--hold-workspace")) {
+            try (FrontendWorkspace ignored = new FrontendWorkspace(Path.of(args[1]))) {
+                System.out.println("ready");
+                System.in.read();
+            }
+            return;
+        }
         Path target = Files.createTempDirectory("vatori-cli-jars");
         try {
             expectJarSelectionFailure(target, "zero runnable JARs");
@@ -35,8 +42,12 @@ public final class VaadinDesktopCliSmokeMain {
             writeJar(target.resolve("second.jar"), "example.SecondMain");
             expectJarSelectionFailure(target, "multiple runnable JARs");
             verifyVitePomWithoutConfiguredPlugin(target);
+            verifyFrontendWorkspaceCleanup(target);
             verifyCapabilityManifestFallbackModes();
-            verifyCapabilityManifestBuilder(target);
+            verifyIsolatedMacosBuilds(target);
+            if (System.getProperty("os.name").startsWith("Mac")) {
+                verifyCapabilityManifestBuilder(target);
+            }
             verifyApplicationBundleInputs(target);
             verifyReactorDevelopmentInputs(target);
             verifySidecarStaging(target);
@@ -66,6 +77,68 @@ public final class VaadinDesktopCliSmokeMain {
             throw new IllegalStateException("CLI accepted an unknown command");
         }
         System.out.println("Vaadin Desktop CLI contract passed");
+    }
+
+    private static void verifyFrontendWorkspaceCleanup(Path directory) throws Exception {
+        Path module = Files.createDirectory(directory.resolve("frontend-workspace"));
+        Path script = module.resolve("vite.generated.ts");
+        Path packageJson = module.resolve("package.json");
+        Path newSource = module.resolve("src/main/frontend/index.html");
+        String generated = "/**\n * NOTICE: this is an auto-generated file\n */\n";
+        try (FrontendWorkspace workspace = new FrontendWorkspace(module)) {
+            Files.writeString(packageJson, "{\"name\":\"new-application\"}");
+            Files.writeString(script, generated);
+            workspace.prepared();
+            Files.createDirectories(newSource.getParent());
+            Files.writeString(newSource, "<main>New design</main>");
+        }
+        if (Files.exists(script) || !Files.readString(packageJson).contains("new-application")
+                || !Files.readString(newSource).contains("New design")) {
+            throw new IllegalStateException("Frontend cleanup did not preserve application files");
+        }
+        try (FrontendWorkspace workspace = new FrontendWorkspace(module)) {
+            Files.writeString(script, generated);
+            workspace.prepared();
+            Files.writeString(script, generated + "export const edited = true;");
+        }
+        if (!Files.readString(script).contains("edited")) {
+            throw new IllegalStateException("Frontend cleanup removed an edited Vite script");
+        }
+        Files.delete(script);
+        try (FrontendWorkspace workspace = new FrontendWorkspace(module)) {
+            Files.writeString(script, "export const createdDuringSetup = true;");
+            workspace.prepared();
+        }
+        if (!Files.readString(script).contains("createdDuringSetup")) {
+            throw new IllegalStateException("Frontend cleanup claimed a hand-written file");
+        }
+        Files.delete(script);
+        String classpath = Path.of(FrontendWorkspace.class.getProtectionDomain()
+                .getCodeSource().getLocation().toURI()) + java.io.File.pathSeparator
+                + Path.of(VaadinDesktopCliSmokeMain.class.getProtectionDomain()
+                        .getCodeSource().getLocation().toURI());
+        try (FrontendWorkspace workspace = new FrontendWorkspace(module)) {
+            Files.writeString(script, generated);
+            workspace.prepared();
+            Process peer = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin/java").toString(),
+                    "-cp", classpath, VaadinDesktopCliSmokeMain.class.getName(),
+                    "--hold-workspace", module.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            try {
+                if (!"ready".equals(peer.inputReader().readLine())) {
+                    throw new IllegalStateException("Second frontend workspace did not acquire a lease");
+                }
+                workspace.close();
+                if (!Files.exists(script)) {
+                    throw new IllegalStateException("Frontend cleanup disrupted a running peer");
+                }
+            } finally {
+                peer.getOutputStream().close();
+                if (!peer.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                    peer.destroyForcibly().waitFor();
+                    throw new IllegalStateException("Frontend workspace peer did not exit");
+                }
+            }
+        }
     }
 
     private static void verifySidecarStaging(Path directory) throws Exception {
@@ -113,6 +186,31 @@ public final class VaadinDesktopCliSmokeMain {
         }
     }
 
+    private static void verifyIsolatedMacosBuilds(Path directory) throws Exception {
+        Path root = Files.createDirectory(directory.resolve("parallel-builds"));
+        Path sidecar = root.resolve("sidecar.jar");
+        Path builder = root.resolve("builder");
+        Files.writeString(builder, """
+                set -eu
+                app="${12}/VaadinDesktopHost.app"
+                mkdir -p "$app/Contents/MacOS"
+                cp "$3" "$app/Contents/MacOS/VaadinDesktopHost"
+                chmod +x "$app/Contents/MacOS/VaadinDesktopHost"
+                """);
+        var inputs = ApplicationBundleInputs.discover(root);
+        var environment = Map.of("VAADIN_DESKTOP_MACOS_HOST_BUILDER", builder.toString());
+        Files.writeString(sidecar, "first application");
+        Path first = VaadinDesktopCli.buildMacosHost(root, "compatibility-http",
+                sidecar, null, null, "allow-all-dev", null, inputs, environment);
+        Files.writeString(sidecar, "second application");
+        Path second = VaadinDesktopCli.buildMacosHost(root, "flow-ipc",
+                sidecar, root, null, "manifest-enforced", null, inputs, environment);
+        if (first.equals(second) || !Files.readString(first.resolve("Contents/MacOS/VaadinDesktopHost"))
+                .equals("first application")) {
+            throw new IllegalStateException("Second build overwrote a live macOS bundle");
+        }
+    }
+
     private static void verifyCapabilityManifestBuilder(Path directory)
             throws Exception {
         Path repository = Path.of(System.getProperty(
@@ -142,18 +240,20 @@ public final class VaadinDesktopCliSmokeMain {
         Files.writeString(applicationJar, "sidecar");
         Files.writeString(webApp.resolve("index.html"), "<!doctype html>\n");
 
-        runBuilder(builder, root, applicationJar, webApp, "", null, true);
-        Path stagedManifest = root.resolve(
-                ".build/native-hosts/macos/VaadinDesktopHost.app/Contents/Resources/desktop-capabilities.json");
+        Path stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp, "", null, true));
         assertManifest(stagedManifest,
                 "{\"schemaVersion\":1,\"permissionMode\":\"manifest-enforced\",\"windows\":[]}\n",
                 "secure builder default");
 
-        runBuilder(builder, root, applicationJar, webApp, "",
-                "allow-all-dev", true);
+        Path firstManifest = stagedManifest;
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp, "",
+                "allow-all-dev", true));
         assertManifest(stagedManifest,
                 "{\"schemaVersion\":1,\"permissionMode\":\"allow-all-dev\",\"windows\":[]}\n",
                 "explicit development fallback");
+        if (firstManifest.equals(stagedManifest) || !Files.readString(firstManifest).contains("manifest-enforced")) {
+            throw new IllegalStateException("Second bundle build replaced the first application");
+        }
 
         Path explicitManifest = root.resolve("explicit-capabilities.json");
         String enforced = """
@@ -164,8 +264,8 @@ public final class VaadinDesktopCliSmokeMain {
                 }
                 """;
         Files.writeString(explicitManifest, enforced);
-        runBuilder(builder, root, applicationJar, webApp,
-                explicitManifest.toString(), "manifest-enforced", true);
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp,
+                explicitManifest.toString(), "manifest-enforced", true));
         assertCanonicalProductManifest(stagedManifest,
                 "explicit enforced manifest", true);
 
@@ -177,8 +277,8 @@ public final class VaadinDesktopCliSmokeMain {
                 }
                 """;
         Files.writeString(explicitManifest, allowAllDevelopment);
-        runBuilder(builder, root, applicationJar, webApp,
-                explicitManifest.toString(), "allow-all-dev", true);
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp,
+                explicitManifest.toString(), "allow-all-dev", true));
         assertManifest(stagedManifest, allowAllDevelopment,
                 "explicit allow-all development manifest copy");
 
@@ -190,8 +290,8 @@ public final class VaadinDesktopCliSmokeMain {
                 }
                 """;
         Files.writeString(explicitManifest, traceOnlyDevelopment);
-        runBuilder(builder, root, applicationJar, webApp,
-                explicitManifest.toString(), "allow-all-dev", true);
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp,
+                explicitManifest.toString(), "allow-all-dev", true));
         assertManifest(stagedManifest, traceOnlyDevelopment,
                 "explicit trace-only development manifest copy");
 
@@ -204,8 +304,8 @@ public final class VaadinDesktopCliSmokeMain {
                 }
                 """;
         Files.writeString(explicitManifest, duplicatePermissionMode);
-        runBuilder(builder, root, applicationJar, webApp,
-                explicitManifest.toString(), "manifest-enforced", true);
+        stagedManifest = builtManifest(runBuilder(builder, root, applicationJar, webApp,
+                explicitManifest.toString(), "manifest-enforced", true));
         assertCanonicalProductManifest(stagedManifest,
                 "duplicate-key product manifest", false);
         String productBaseline = Files.readString(stagedManifest);
@@ -327,6 +427,14 @@ public final class VaadinDesktopCliSmokeMain {
             offset += needle.length();
         }
         return count;
+    }
+
+    private static Path builtManifest(ProcessResult result) {
+        return result.output().lines()
+                .filter(line -> line.startsWith("Built macOS host: "))
+                .map(line -> Path.of(line.substring("Built macOS host: ".length()))
+                        .resolve("Contents/Resources/desktop-capabilities.json"))
+                .findFirst().orElseThrow();
     }
 
     private static ProcessResult runBuilder(Path builder, Path root,

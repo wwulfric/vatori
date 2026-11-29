@@ -53,6 +53,7 @@ public final class VaadinDesktopCli {
               bin/vaadin-desktop help
 
             dev uses a packaged standard Vaadin production bundle over Flow IPC.
+            dev and package also accept an absolute standalone Maven application directory.
             dev-vite uses the standard Vaadin frontend through a managed Vite server
             while Flow browser requests continue over opaque IPC.
             dev-compat requires the optional Spring Boot adapter and uses localhost HTTP.
@@ -93,51 +94,67 @@ public final class VaadinDesktopCli {
             err.println("Usage: bin/vaadin-desktop " + command + " <module>");
             return 2;
         }
-        if (!System.getProperty("os.name", "").toLowerCase().contains("mac")) {
-            err.println("Vaadin Desktop currently provides only native-hosts/macos.");
+        String platform = System.getProperty("os.name", "").toLowerCase();
+        boolean linux = platform.equals("linux");
+        if (!linux && !platform.contains("mac")) {
+            err.println("No native host for " + platform);
             return 1;
         }
 
         try {
             Path root = repositoryRoot();
             Path module = resolveModule(root, args[1]);
+            boolean reactor = module.startsWith(root);
+            if (!reactor && !command.equals("dev") && !command.equals("package")) {
+                throw new CliException(1, command + " requires a vatori reactor module");
+            }
             ApplicationBundleInputs bundleInputs =
-                    ApplicationBundleInputs.discover(module);
+                    linux ? null : ApplicationBundleInputs.discover(module);
             String capabilityManifestFallbackMode =
                     capabilityManifestFallbackMode(command);
             String transport = command.equals("dev-compat")
                     ? "compatibility-http"
                     : "flow-ipc";
-            DevelopmentInputs developmentInputs = buildSidecar(
-                    root,
-                    module,
-                    args[1],
-                    environment,
-                    out,
-                    command.equals("dev-vite"));
-            Path runnableJar = findRunnableJar(module.resolve("target"));
-            Path capabilityManifest = module.resolve("desktop-capabilities.json");
-            if (!Files.isRegularFile(capabilityManifest)) {
-                capabilityManifest = null;
-            }
-            if (command.equals("dev-vite")) {
-                return runViteDevelopment(root, module, args[1], runnableJar,
-                        capabilityManifest, capabilityManifestFallbackMode,
-                        bundleInputs, developmentInputs, environment, out, err);
-            }
+            try (FrontendWorkspace workspace = new FrontendWorkspace(module)) {
+                DevelopmentInputs developmentInputs = null;
+                if (reactor) {
+                    developmentInputs = buildSidecar(root, module, args[1], environment, out,
+                            command.equals("dev-vite"));
+                }
+                Path capabilityManifest = module.resolve("desktop-capabilities.json");
+                if (!Files.isRegularFile(capabilityManifest)) {
+                    capabilityManifest = null;
+                }
+                if (command.equals("dev-vite")) {
+                    Path runnableJar = findRunnableJar(module.resolve("target"));
+                    return runViteDevelopment(root, module, args[1], runnableJar,
+                            capabilityManifest, capabilityManifestFallbackMode,
+                            bundleInputs, developmentInputs, environment, out, err, workspace);
+                }
 
-            Path webApp = transport.equals("flow-ipc")
-                    ? buildProductionFrontend(
-                            root, module, args[1], environment, out)
-                    : null;
-            Path app = buildMacosHost(root, transport, runnableJar, webApp,
-                    capabilityManifest, capabilityManifestFallbackMode, null,
-                    bundleInputs, environment);
-            if (command.equals("package")) {
-                out.println("macOS app: " + app);
-                return 0;
+                Path productionWebApp = buildProductionFrontend(
+                        root, module, args[1], reactor, environment, out);
+                workspace.prepared();
+                Path runnableJar = findRunnableJar(module.resolve("target"));
+                Path webApp = transport.equals("flow-ipc") ? productionWebApp : null;
+                if (linux) {
+                    return runProcess(root, List.of("bash",
+                            root.resolve("bin/vaadin-desktop-linux-dev").toString(),
+                            runnableJar.toString(), webApp == null ? "" : webApp.toString(),
+                            module.toString(), command), environment, true);
+                }
+                Path app = buildMacosHost(root, transport, runnableJar, webApp,
+                        capabilityManifest, capabilityManifestFallbackMode, null,
+                        bundleInputs, environment);
+                if (command.equals("package")) {
+                    out.println("macOS app: " + app);
+                    return 0;
+                }
+                return launch(app, root.resolve(".build/native-hosts/macos"), environment, out);
             }
-            return launch(app, root.resolve(".build/native-hosts/macos"), environment, out);
+        } catch (IOException exception) {
+            err.println("Cannot track frontend workspace files: " + exception.getMessage());
+            return 1;
         } catch (CliException exception) {
             err.println(exception.getMessage());
             return exception.exitCode();
@@ -159,7 +176,7 @@ public final class VaadinDesktopCli {
 
     private static Path resolveModule(Path root, String value) throws CliException {
         Path module = root.resolve(value).normalize();
-        if (!module.startsWith(root) || !Files.isRegularFile(module.resolve("pom.xml"))) {
+        if (!Files.isRegularFile(module.resolve("pom.xml"))) {
             throw new CliException(1, "Application module not found: " + value);
         }
         return module;
@@ -207,6 +224,7 @@ public final class VaadinDesktopCli {
             Path root,
             Path module,
             String moduleSelector,
+            boolean reactor,
             Map<String, String> environment,
             PrintStream out) throws CliException {
         String maven = environment.getOrDefault("MAVEN_EXECUTABLE", "mvn");
@@ -217,33 +235,19 @@ public final class VaadinDesktopCli {
                 "MAVEN_REPO", root.resolve(".m2/repository").toString());
         String vaadinVersion = readVaadinVersion(root.resolve("pom.xml"));
         out.println("Building standard Vaadin production bundle for " + moduleSelector);
-        GeneratedFrontendWorkspace workspace =
-                GeneratedFrontendWorkspace.capture(module);
-        CliException failure = null;
-        try {
-            runProcess(root, List.of(
-                    maven, mode, "-Dmaven.repo.local=" + repository,
-                    "-f", module.resolve("pom.xml").toString(),
-                    "-DskipTests", "-Dvaadin.productionMode=true",
-                    "-Dvaadin.force.production.build=true",
-                    "-Dfrontend.ignore.version.checks=true",
-                    "com.vaadin:vaadin-maven-plugin:" + vaadinVersion
-                            + ":build-frontend",
-                    "package"), environment, true);
-        } catch (CliException exception) {
-            failure = exception;
+        List<String> command = new ArrayList<>(List.of(
+                maven, mode, "-Dmaven.repo.local=" + repository,
+                "-f", module.resolve("pom.xml").toString(),
+                "-DskipTests", "-Dvaadin.productionMode=true",
+                "-Dvaadin.force.production.build=true",
+                "-Dfrontend.ignore.version.checks=true", "-Dmaven.jar.forceCreation=true",
+                "-Dvaadin.clean.build.frontend.files=false"));
+        if (!reactor) {
+            command.add("compile");
         }
-        try {
-            workspace.cleanGeneratedFiles();
-        } catch (CliException cleanupFailure) {
-            if (failure == null) {
-                throw cleanupFailure;
-            }
-            failure.addSuppressed(cleanupFailure);
-        }
-        if (failure != null) {
-            throw failure;
-        }
+        command.add("com.vaadin:vaadin-maven-plugin:" + vaadinVersion + ":build-frontend");
+        command.add("package");
+        runProcess(reactor ? root : module, command, environment, true);
         return requireWebApp(module);
     }
 
@@ -258,43 +262,41 @@ public final class VaadinDesktopCli {
             DevelopmentInputs developmentInputs,
             Map<String, String> environment,
             PrintStream out,
-            PrintStream err) throws CliException {
+            PrintStream err, FrontendWorkspace workspace) throws CliException, IOException {
         Map<String, String> developmentEnvironment =
                 new LinkedHashMap<>(environment);
         developmentEnvironment.put(
                 "VAADIN_DESKTOP_FLOW_PROJECT_DIRECTORY",
                 module.toString());
-        GeneratedFrontendWorkspace workspace =
-                GeneratedFrontendWorkspace.capture(module);
-        CliException failure = null;
-        try {
-            prepareViteFrontend(
-                    root, module, developmentEnvironment, out);
-            try (ViteDevelopmentServer vite =
-                         ViteDevelopmentServer.start(
-                                 module, developmentEnvironment, out)) {
-                DevelopmentWebApp developmentWebApp = new DevelopmentWebApp(
-                        vite.origin(), "/index.html");
-                Path app = buildMacosHost(root, "flow-ipc", runnableJar, null,
-                        capabilityManifest, capabilityManifestFallbackMode,
-                        developmentWebApp, bundleInputs, developmentEnvironment);
-                return launchWithDevelopmentReload(
-                        root, module, moduleSelector, app,
-                        root.resolve(".build/native-hosts/macos"),
-                        developmentInputs, developmentEnvironment, out, err);
-            }
-        } catch (CliException exception) {
-            failure = exception;
-            throw exception;
-        } finally {
-            try {
-                workspace.cleanGeneratedFiles();
-            } catch (CliException cleanupFailure) {
-                if (failure == null) {
-                    throw cleanupFailure;
+        prepareViteFrontend(
+                root, module, developmentEnvironment, out);
+        workspace.prepared();
+        try (ViteDevelopmentServer vite =
+                     ViteDevelopmentServer.start(
+                             module, developmentEnvironment, out)) {
+            DevelopmentWebApp developmentWebApp = new DevelopmentWebApp(
+                    vite.origin(), "/index.html");
+            boolean linux = System.getProperty("os.name", "").equalsIgnoreCase("linux");
+            Path logDirectory = root.resolve(".build/native-hosts/" + (linux ? "linux" : "macos"));
+            Path app;
+            if (linux) {
+                try {
+                    Files.createDirectories(logDirectory);
+                    app = Files.createTempDirectory(logDirectory, "dev-vite.");
+                } catch (IOException e) {
+                    throw new CliException(1, "Cannot stage Linux host: " + e.getMessage());
                 }
-                failure.addSuppressed(cleanupFailure);
+                runProcess(root, List.of("bash", root.resolve("bin/vaadin-desktop-build-linux-host").toString(),
+                        app.toString(), runnableJar.toString(), "", module.toString(),
+                        "dev-vite", vite.origin()), developmentEnvironment, true);
+            } else {
+                app = buildMacosHost(root, "flow-ipc", runnableJar, null, capabilityManifest,
+                        capabilityManifestFallbackMode, developmentWebApp, bundleInputs, developmentEnvironment);
             }
+            return launchWithDevelopmentReload(
+                    root, module, moduleSelector, app,
+                    logDirectory,
+                    developmentInputs, developmentEnvironment, out, err);
         }
     }
 
@@ -310,7 +312,7 @@ public final class VaadinDesktopCli {
         String repository = environment.getOrDefault(
                 "MAVEN_REPO", root.resolve(".m2/repository").toString());
         String vaadinVersion = readVaadinVersion(root.resolve("pom.xml"));
-        Path temporaryPom = module.resolve(".vatori-vite-pom.xml");
+        Path temporaryPom = module.resolve(".vatori-vite-" + UUID.randomUUID() + ".xml");
         writeVitePom(module.resolve("pom.xml"), temporaryPom);
         try {
             out.println("Preparing standard Vaadin Vite workspace for "
@@ -545,7 +547,7 @@ public final class VaadinDesktopCli {
         return webApp;
     }
 
-    private static Path buildMacosHost(Path root, String transport, Path runnableJar,
+    static Path buildMacosHost(Path root, String transport, Path runnableJar,
             Path webApp, Path capabilityManifest,
             String capabilityManifestFallbackMode,
             DevelopmentWebApp developmentWebApp,
@@ -564,8 +566,16 @@ public final class VaadinDesktopCli {
                 developmentWebApp == null ? "" : developmentWebApp.entryPath()));
         command.addAll(bundleInputs.macosBuilderArguments());
         command.add(capabilityManifestFallbackMode);
+        Path stagingDirectory;
+        try {
+            Path parent = Files.createDirectories(root.resolve(".build/native-hosts/macos"));
+            stagingDirectory = Files.createTempDirectory(parent, "bundle.");
+        } catch (IOException error) {
+            throw new CliException(1, "Cannot allocate macOS bundle directory: " + error.getMessage());
+        }
+        command.add(stagingDirectory.toString());
         runProcess(root, command, environment, true);
-        Path app = root.resolve(".build/native-hosts/macos/VaadinDesktopHost.app");
+        Path app = stagingDirectory.resolve("VaadinDesktopHost.app");
         if (!Files.isExecutable(app.resolve("Contents/MacOS/VaadinDesktopHost"))) {
             throw new CliException(1, "macOS host build did not produce an executable app: " + app);
         }
@@ -599,8 +609,8 @@ public final class VaadinDesktopCli {
             Map<String, String> environment,
             PrintStream out,
             PrintStream err) throws CliException {
-        Path stagedJar = app.resolve(
-                "Contents/Resources/Sidecar/application.jar");
+        Path stagedJar = app.resolve(Files.isExecutable(app.resolve("launch")) ?
+                "Sidecar/application.jar" : "Contents/Resources/Sidecar/application.jar");
         try (HostProcess host = HostProcess.start(
                 app, logDirectory, environment, out);
              DevelopmentInputWatcher watcher =
@@ -953,9 +963,12 @@ public final class VaadinDesktopCli {
             Path stderr = logDirectory.resolve("host.err.log");
             Path executable = app.resolve(
                     "Contents/MacOS/VaadinDesktopHost");
+            if (Files.isExecutable(app.resolve("launch"))) {
+                executable = app.resolve("launch");
+            }
             if (!Files.isExecutable(executable)) {
                 throw new CliException(1,
-                        "macOS host executable is missing: "
+                        "native host executable is missing: "
                                 + executable);
             }
             try {
@@ -980,7 +993,7 @@ public final class VaadinDesktopCli {
                 process = builder.start();
             } catch (IOException exception) {
                 throw new CliException(1,
-                        "Cannot execute macOS host " + executable + ": "
+                        "Cannot execute native host " + executable + ": "
                                 + exception.getMessage());
             }
             BlockingQueue<HostControlResult> controlResults =
@@ -1034,7 +1047,7 @@ public final class VaadinDesktopCli {
                 }
             } catch (IOException exception) {
                 failure.compareAndSet(null, new CliException(1,
-                        "Cannot capture macOS host stdout: "
+                        "Cannot capture native host stdout: "
                                 + exception.getMessage()));
             } catch (CliException exception) {
                 failure.compareAndSet(null, exception);
@@ -1053,7 +1066,7 @@ public final class VaadinDesktopCli {
                 process.destroy();
                 Thread.currentThread().interrupt();
                 throw new CliException(
-                        130, "macOS host launch interrupted.");
+                        130, "native host launch interrupted.");
             }
         }
 
@@ -1064,7 +1077,7 @@ public final class VaadinDesktopCli {
                 requireStdoutHealthy();
                 if (status != 0) {
                     throw new CliException(status,
-                            "macOS host exited with code " + status
+                            "native host exited with code " + status
                                     + ". See " + stderr);
                 }
                 return status;
@@ -1072,7 +1085,7 @@ public final class VaadinDesktopCli {
                 process.destroy();
                 Thread.currentThread().interrupt();
                 throw new CliException(
-                        130, "macOS host launch interrupted.");
+                        130, "native host launch interrupted.");
             }
         }
 
@@ -1099,7 +1112,7 @@ public final class VaadinDesktopCli {
             } catch (IOException exception) {
                 throw new CliException(1,
                         "Cannot request sidecar " + operation + " from the "
-                                + "macOS host: " + exception.getMessage());
+                                + "native host: " + exception.getMessage());
             }
         }
 
@@ -1156,7 +1169,7 @@ public final class VaadinDesktopCli {
             }
             waitForExit();
             throw new CliException(1,
-                    "macOS host exited before reporting sidecar "
+                    "native host exited before reporting sidecar "
                             + "replacement result " + requestId + ".");
         }
 
@@ -1175,13 +1188,13 @@ public final class VaadinDesktopCli {
                         Duration.ofSeconds(3).toMillis());
                 if (stdoutPump.isAlive()) {
                     throw new CliException(1,
-                            "Timed out draining macOS host stdout.");
+                            "Timed out draining native host stdout.");
                 }
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 throw new CliException(
                         130,
-                        "Interrupted while draining macOS host stdout.");
+                        "Interrupted while draining native host stdout.");
             }
         }
 
@@ -1624,59 +1637,6 @@ public final class VaadinDesktopCli {
             Thread.currentThread().interrupt();
             throw new CliException(130, "Command interrupted: " + command.getFirst());
         }
-    }
-
-    private record GeneratedFrontendWorkspace(List<GeneratedPath> paths) {
-        private static GeneratedFrontendWorkspace capture(Path module) {
-            return new GeneratedFrontendWorkspace(List.of(
-                    generated(module.resolve("package.json")),
-                    generated(module.resolve("package-lock.json")),
-                    generated(module.resolve("pnpm-lock.yaml")),
-                    generated(module.resolve("bun.lock")),
-                    generated(module.resolve("bun.lockb")),
-                    generated(module.resolve("tsconfig.json")),
-                    generated(module.resolve("types.d.ts")),
-                    generated(module.resolve("vite.config.ts")),
-                    generated(module.resolve("vite.generated.ts")),
-                    generated(module.resolve("node_modules")),
-                    generated(module.resolve(
-                            "src/main/frontend/generated/vite-devmode.ts")),
-                    generated(module.resolve(
-                            "src/main/frontend/generated/jar-resources/vaadin-dev-tools")),
-                    generated(module.resolve("src/main/frontend/generated")),
-                    generated(module.resolve("src/main/frontend/index.html")),
-                    generated(module.resolve("src/main/bundles"))));
-        }
-
-        private static GeneratedPath generated(Path path) {
-            return new GeneratedPath(path, Files.exists(path));
-        }
-
-        private void cleanGeneratedFiles() throws CliException {
-            for (GeneratedPath generated : paths) {
-                if (!generated.existed()) {
-                    deleteRecursively(generated.path());
-                }
-            }
-        }
-
-        private static void deleteRecursively(Path path) throws CliException {
-            if (!Files.exists(path)) {
-                return;
-            }
-            try (var entries = Files.walk(path)) {
-                for (Path entry : entries.sorted(Comparator.reverseOrder()).toList()) {
-                    Files.deleteIfExists(entry);
-                }
-            } catch (IOException exception) {
-                throw new CliException(1,
-                        "Cannot clean generated frontend path " + path + ": "
-                                + exception.getMessage());
-            }
-        }
-    }
-
-    private record GeneratedPath(Path path, boolean existed) {
     }
 
     private record DevelopmentWebApp(String origin, String entryPath) {
